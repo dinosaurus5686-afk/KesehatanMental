@@ -9,7 +9,7 @@ const K = ['konselor']; const ALL = ['konselor', 'admin', 'koordinator']; const 
 export function staffNav(role) {
   const items = {
     konselor: [['#/c/dashboard', 'Dashboard', I.grid], ['#/c/asesmen', 'Asesmen IKDKM-M', I.clip], ['#/c/konten', 'Psikoedukasi', I.folder], ['#/c/mahasiswa', 'Profil Mahasiswa', I.user], ['#/c/konseling', 'Konseling', I.desk, ['#/c/meja', '#/c/pesan', '#/c/pengaturan']], ['#/c/laporan', 'Laporan Komunal', I.chart], ['#/c/komunitas', 'Komunitas', I.people], ['#/c/kinerja', 'Evaluasi & Kinerja', I.star]],
-    admin: [['#/a/asesmen', 'Asesmen', I.clip], ['#/a/psikometrik', 'Psikometrik', I.chart], ['#/a/konten', 'Konten Psikoedukasi', I.folder], ['#/a/koordinator', 'Pendaftar Koordinator', I.people], ['#/a/panjalu', 'Konselor PAN-JALU', I.shield], ['#/a/home', 'Web Home & Profil', I.home]],
+    admin: [['#/a/asesmen', 'Asesmen', I.clip], ['#/a/psikometrik', 'Psikometrik', I.chart], ['#/a/konten', 'Konten Psikoedukasi', I.folder], ['#/a/konselor', 'Pendaftar Konselor', I.shield], ['#/a/koordinator', 'Pendaftar Koordinator', I.people], ['#/a/panjalu', 'Konselor PAN-JALU', I.shield], ['#/a/home', 'Web Home & Profil', I.home]],
     koordinator: [['#/k/dashboard', 'Dashboard', I.grid], ['#/k/konselor', 'Verifikasi Konselor', I.shield], ['#/k/jadwal', 'Jadwal Konselor', I.calendar], ['#/k/prodi', 'Fakultas & Prodi', I.book], ['#/k/darurat', 'Kasus Darurat', I.alert], ['#/k/laporan', 'Laporan Komunal', I.chart]],
   }[role];
   return items.map(([href, label, ico, alt]) => ({ href, label, ico, alt }));
@@ -743,7 +743,7 @@ async function registrants() {
       ${c.status === 'nonaktif' ? `<button class="btn ghost sm" data-act="regActive" data-id="${c.id}" data-a="1">Aktifkan kembali</button>` : ''}
     </div></section>`;
   return `<h1>${isAdmin ? 'Pendaftar Konselor' : 'Verifikasi Konselor'}</h1>
-  <p class="muted">${isAdmin ? 'Konselor juga dapat diverifikasi oleh Koordinator Layanan BK.' : 'Setujui atau tolak pendaftar konselor, atur lingkup fakultas, serta aktifkan/nonaktifkan konselor. Admin juga dapat melakukan hal yang sama.'}</p>
+  <p class="muted">${isAdmin ? 'Admin meninjau pendaftar konselor dari kampus yang sudah terdaftar tetapi belum memiliki Koordinator Layanan BK. Konselor pertama di kampus yang belum terdaftar langsung aktif setelah verifikasi email; di kampus yang memiliki koordinator, pendaftar ditinjau koordinator kampus.' : 'Setujui atau tolak pendaftar konselor, atur lingkup fakultas, serta aktifkan/nonaktifkan konselor. Admin juga dapat melakukan hal yang sama.'}</p>
   <div class="kpis"><div class="kpi ${count('menunggu_persetujuan') ? 'warn' : ''}"><span>Menunggu persetujuan</span><b>${count('menunggu_persetujuan')}</b></div><div class="kpi ok"><span>Konselor aktif</span><b>${count('aktif')}</b></div><div class="kpi"><span>Mahasiswa aktif</span><b>${d.ringkasan.mahasiswa_aktif}</b><small>${d.ringkasan.pendaftar_mahasiswa_7hari} pendaftar 7 hari terakhir</small></div><div class="kpi"><span>Mahasiswa belum verifikasi</span><b>${d.ringkasan.mahasiswa_belum_verifikasi}</b></div></div>
   ${d.mail_mode === 'outbox' ? '<div class="notice warn">SMTP belum diatur. Email verifikasi dan keputusan belum benar-benar terkirim; isinya disimpan di folder <span class="mono">data/outbox</span> server. Isi variabel <span class="mono">MC_SMTP_*</span> untuk produksi.</div>' : ''}
   <div class="chips">${[['menunggu_persetujuan', 'Menunggu'], ['aktif', 'Aktif'], ['menunggu_verifikasi', 'Belum verifikasi'], ['ditolak', 'Ditolak'], ['nonaktif', 'Nonaktif'], ['semua', 'Semua']].map(([k, l]) => `<button class="chip-btn ${regFilter === k ? 'on' : ''}" data-act="regFilter" data-k="${k}">${l} (${k === 'semua' ? d.items.length : count(k)})</button>`).join('')}</div>
@@ -1188,6 +1188,7 @@ export const staffViews = {
   'a/psikometrik': { title: 'Psikometrik', roles: A, render: adminPsikometrik },
   'a/konten': { title: 'Konten Psikoedukasi', roles: A, render: adminContent },
   'a/home': { title: 'Web Home & Profil', roles: A, render: homeEditor },
+  'a/konselor': { title: 'Pendaftar Konselor', roles: A, render: registrants },
   'a/koordinator': { title: 'Pendaftar Koordinator', roles: A, render: coordRegistrants },
   'a/panjalu': { title: 'Konselor PAN-JALU', roles: A, render: adminPanjalu },
   'k/dashboard': { title: 'Dashboard Koordinator', roles: KO, render: coordDashboard },

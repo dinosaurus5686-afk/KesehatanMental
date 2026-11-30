@@ -50,8 +50,16 @@ function searchUniversities(q, limit = 20) {
   const where = words.map(() => '(nama LIKE ? OR kota LIKE ? OR id = ?)').join(' AND ');
   const p = words.flatMap((w) => [`%${w}%`, `%${w}%`, w]);
   // kampus yang sudah aktif memakai PAN-JALU ditampilkan lebih dulu
-  return all(`SELECT u.*, (SELECT COUNT(*) FROM users x WHERE x.university_id = u.id AND x.status = 'aktif') AS pengguna FROM universities u WHERE ${where} AND COALESCE(u.status, '') != 'LAYANAN' ORDER BY pengguna DESC, (nama LIKE 'Universitas%') DESC, nama LIMIT ?`, ...p, limit)
-    .map((u) => ({ ...universityView(u), terdaftar: u.pengguna > 0 }));
+  // "Terdaftar" = kampus sudah memiliki konselor atau Koordinator Layanan BK aktif di PAN-JALU; ditampilkan lebih dulu
+  return all(`SELECT u.*, (SELECT COUNT(*) FROM users x WHERE x.university_id = u.id AND x.status = 'aktif' AND x.role IN ('konselor','koordinator')) AS staf FROM universities u WHERE ${where} AND COALESCE(u.status, '') != 'LAYANAN' ORDER BY staf DESC, (nama LIKE 'Universitas%') DESC, nama LIMIT ?`, ...p, limit)
+    .map((u) => ({ ...universityView(u), terdaftar: u.staf > 0 }));
+}
+// Status kampus di PAN-JALU: menentukan siapa yang meninjau pendaftar konselor
+function campusStatus(uid, kecuali = '') {
+  const n = (role) => get("SELECT COUNT(*) AS n FROM users WHERE university_id = ? AND role = ? AND status = 'aktif' AND id != ?", uid, role, kecuali).n;
+  const koordinator = n('koordinator') + get("SELECT COUNT(*) AS n FROM coordinator_claims c JOIN users u ON u.id = c.user_id WHERE c.status = 'disetujui' AND u.university_id = ? AND u.status = 'aktif' AND u.id != ?", uid, kecuali).n;
+  const konselor = n('konselor');
+  return { terdaftar: koordinator + konselor > 0, koordinator_aktif: koordinator > 0, konselor_aktif: konselor };
 }
 
 const prodiView = (p) => ({ id: p.id, nama: p.nama_prodi, fakultas: p.fakultas, fakultas_kode: p.fakultas_kode, jenjang: p.jenjang, status: p.status });
@@ -107,4 +115,4 @@ function ensurePanjaluUni() { if (!get('SELECT 1 AS x FROM universities WHERE id
 // SOS per kampus (diatur Koordinator Layanan BK kampus)
 const sosOf = (uid) => ({ ...(getConfig(`sos:${uid}`, null) || getConfig('sos', {})), aktif: uid ? getConfig(`sos_aktif:${uid}`, true) : true });
 
-module.exports = { UNP, ensureUniversities, migrateCampus, universityName, universityView, searchUniversities, campusProdi, campusFaculties, facultyCode, prodiView, counselorContext, campusCounselors, myCounselorIds, setStudentCounselors, proposeUniversity, PANJALU_UNI, ensurePanjaluUni, sosOf };
+module.exports = { UNP, ensureUniversities, migrateCampus, universityName, universityView, searchUniversities, campusStatus, campusProdi, campusFaculties, facultyCode, prodiView, counselorContext, campusCounselors, myCounselorIds, setStudentCounselors, proposeUniversity, PANJALU_UNI, ensurePanjaluUni, sosOf };

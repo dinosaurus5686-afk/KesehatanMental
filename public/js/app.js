@@ -75,7 +75,7 @@ function connectSocket() {
   state.socket?.disconnect();
   const s = window.io({ auth: { token: state.token }, transports: ['websocket', 'polling'] });
   s.on('connect_error', async () => { try { await tryRefresh(); s.auth = { token: state.token }; } catch { /* abaikan */ } });
-  s.on('notification', (n) => { toast(n.judul, n.prioritas === 'krisis' ? 'crit' : 'info'); refreshBadge(); if (/dashboard|pendaftar|darurat|k\/konselor|a\/koordinator/.test(location.hash)) render(); });
+  s.on('notification', (n) => { toast(n.judul, n.prioritas === 'krisis' ? 'crit' : 'info'); refreshBadge(); if (/dashboard|pendaftar|darurat|k\/konselor|a\/konselor|a\/koordinator/.test(location.hash)) render(); });
   s.on('crisis', () => { if (state.user.role === 'konselor') openModal(`<div class="crisis"><h3>Kasus risiko merah baru</h3><p>Seorang mahasiswa baru saja menunjukkan indikasi risiko keselamatan diri. Buka Dashboard untuk melihat detail dan menindaklanjuti sesuai SOP krisis.</p><div class="row end"><a class="btn crit" href="#/c/dashboard" data-act="closeModal">Buka Dashboard</a></div></div>`); });
   s.on('message', (m) => { state.onMessage?.(m); toast('Pesan baru masuk', 'info'); });
   s.on('presence', (p) => state.onPresence?.(p));
@@ -99,6 +99,8 @@ let renderSeq = 0;
 async function render() {
   const seq = ++renderSeq;
   const hash = location.hash || '#/';
+  // Akun Google yang profilnya belum lengkap diarahkan ke halaman Lengkapi profil
+  if (state.user && state.user.profil_lengkap === false && hash !== '#/lengkapi-profil') { location.hash = '#/lengkapi-profil'; return; }
   // Halaman publik: Home, masuk, daftar, verifikasi, lupa/reset sandi
   const pm = match(publicViews, hash);
   if (pm) {
@@ -148,8 +150,20 @@ window.addEventListener('hashchange', render);
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
 
+// Kembali dari tombol "Verifikasi email" di email: tampilkan keterangan, lalu bersihkan alamat
+const VERIF_MSG = {
+  aktif: ['Email terverifikasi. Akun Anda sudah aktif — selamat datang di PAN-JALU!', 'ok'],
+  sudah: ['Email ini sudah terverifikasi sebelumnya. Silakan masuk.', 'info'],
+  menunggu: ['Email sudah terverifikasi. Akun Anda sedang menunggu persetujuan.', 'info'],
+  'menunggu-konselor': ['Email terverifikasi. Kampus Anda sudah terdaftar, jadi pendaftaran konselor Anda kini ditinjau Koordinator Layanan BK kampus (atau admin). Kami akan mengabari lewat email.', 'info'],
+  'menunggu-koordinator': ['Email terverifikasi. Pendaftaran Koordinator Layanan BK Anda kini ditinjau admin PAN-JALU. Kami akan mengabari lewat email.', 'info'],
+  gagal: ['Tautan verifikasi sudah kedaluwarsa atau tidak valid. Minta email verifikasi baru di halaman Masuk → Daftar.', 'warn'],
+};
 (async function boot() {
+  const vq = new URLSearchParams(location.search).get('verifikasi');
+  if (vq) history.replaceState(null, '', '/' + (location.hash || '#/'));
   try { state.pub = await api('/public/config'); } catch (e) { showError(e); }
   try { await tryRefresh(); await afterLogin(); } catch { setUser(null); }
   render();
+  if (vq && VERIF_MSG[vq]) setTimeout(() => toast(...VERIF_MSG[vq]), 400);
 })();

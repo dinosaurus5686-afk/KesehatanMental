@@ -54,8 +54,9 @@ test('migrasi v4 → v7: seluruh akun lama utuh, peran koordinator tersedia, dat
     assert.match(out, /Migrasi v6: 26 akun dipindahkan ke kampus Universitas Nusantara PGRI Kediri/);
     // Baris akun identik byte-per-byte (termasuk hash kata sandi & data terenkripsi), selain kolom kampus yang baru
     const rows = db.prepare('SELECT * FROM users ORDER BY id').all();
-    assert.equal(JSON.stringify(rows.map(({ university_id, pilih_konselor_pada, ...r }) => r)), before);
+    assert.equal(JSON.stringify(rows.map(({ university_id, pilih_konselor_pada, google_sub, profil_lengkap, sandi_diatur, ...r }) => r)), before);
     assert.ok(rows.every((r) => r.pilih_konselor_pada === null));
+    assert.ok(rows.every((r) => r.google_sub === null && r.profil_lengkap === 1 && r.sandi_diatur === 1)); // akun lama dianggap lengkap & punya kata sandi
     assert.ok(rows.filter((r) => r.role !== 'admin').every((r) => r.university_id === '071072'));
     assert.equal(rows.find((r) => r.role === 'admin').university_id, null);
     assert.equal(db.prepare("SELECT value FROM institution_config WHERE key = 'schema_version'").get().value, '7');

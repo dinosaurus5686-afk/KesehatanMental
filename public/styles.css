@@ -1116,3 +1116,11 @@ tr.on-row td { background: rgba(47, 85, 212, .07); font-weight: 600; }
 .imp-sum { display: flex; flex-wrap: wrap; gap: .35rem; }
 .imp-table { max-height: 360px; overflow: auto; }
 tr.imp-err td { background: rgba(229, 72, 77, .07); }
+
+/* ---------- Masuk/daftar dengan Google & verifikasi tanpa kode ---------- */
+.g-wrap { display: grid; justify-items: center; gap: .4rem; margin: .4rem 0 .2rem; }
+.g-wrap #gBtn { width: 100%; max-width: 360px; min-height: 44px; display: flex; justify-content: center; }
+.or-sep { display: flex; align-items: center; gap: .8rem; color: var(--muted); font-size: .85rem; margin: .6rem 0 1rem; }
+.or-sep::before, .or-sep::after { content: ''; flex: 1; height: 1px; background: var(--line); }
+.verify-steps { margin: .4rem 0 1.1rem; padding-left: 1.2rem; display: grid; gap: .45rem; color: var(--ink); }
+.role-pick button.role-card { text-align: left; font: inherit; cursor: pointer; }

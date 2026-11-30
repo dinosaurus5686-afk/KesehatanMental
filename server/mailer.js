@@ -42,10 +42,10 @@ async function send(to, subject, html, text) {
 const btn = (href, label) => `<p style="margin:20px 0"><a href="${href}" style="background:#1d3a9e;color:#fff;text-decoration:none;padding:11px 20px;border-radius:999px;font-weight:600">${label}</a></p>`;
 
 const mails = {
-  verifikasi: (to, nama, kode, token) => {
+  verifikasi: (to, nama, token) => {
     const link = `${appUrl()}/api/auth/verify-link/${token}`;
-    return send(to, 'Kode verifikasi email PAN-JALU', layout('Verifikasi email Anda', `<p>Halo ${esc(nama)},</p><p>Masukkan kode berikut di halaman verifikasi PAN-JALU:</p><p style="font-size:30px;font-weight:700;letter-spacing:6px;font-family:monospace">${kode}</p><p>Atau klik tombol di bawah ini:</p>${btn(link, 'Verifikasi email')}<p style="font-size:13px;color:#6a7598">Kode dan tautan berlaku 30 menit.</p>`),
-      `Halo ${nama},\n\nKode verifikasi PAN-JALU: ${kode}\nAtau buka tautan: ${link}\n\nBerlaku 30 menit.`);
+    return send(to, 'Verifikasi email PAN-JALU', layout('Verifikasi email Anda', `<p>Halo ${esc(nama)},</p><p>Terima kasih telah mendaftar di PAN-JALU. Klik tombol di bawah ini untuk memverifikasi email Anda. Setelah itu Anda otomatis kembali ke halaman utama PAN-JALU.</p>${btn(link, 'Verifikasi email')}<p style="font-size:13px;color:#6a7598">Tombol berlaku 24 jam. Abaikan email ini bila Anda tidak merasa mendaftar.</p>`),
+      `Halo ${nama},\n\nVerifikasi email PAN-JALU Anda dengan membuka tautan berikut:\n${link}\n\nBerlaku 24 jam.`);
   },
   // Akun mahasiswa didaftarkan kolektif oleh konselor: mahasiswa membuat kata sandi & menyetujui kebijakan privasi
   undanganMahasiswa: (to, nama, konselor, kampus, token) => {

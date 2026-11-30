@@ -53,29 +53,31 @@ test('admin tidak dapat mengakses data klinis mahasiswa', async () => {
 });
 
 const post = (p, body, t) => fetch(base + p, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(t ? { Authorization: 'Bearer ' + t } : {}) }, body: JSON.stringify(body) });
-const outboxCode = (email) => {
+const outboxLink = (email) => {
   const dirO = path.join(dir, 'outbox');
   const f = fs.readdirSync(dirO).filter((x) => x.includes(email)).sort().pop();
-  const t = fs.readFileSync(path.join(dirO, f), 'utf8');
-  return t.match(/: (\d{6})/)[1];
+  return fs.readFileSync(path.join(dirO, f), 'utf8').match(/\/api(\/auth\/verify-link\/[\w-]+)/)[1];
 };
+const clickVerify = (email) => fetch(base + outboxLink(email), { redirect: 'manual' });
 
-test('mahasiswa: daftar → tidak bisa masuk sebelum verifikasi → verifikasi kode → aktif', async () => {
+test('mahasiswa: daftar → tidak bisa masuk sebelum verifikasi → klik tombol verifikasi → aktif & langsung masuk', async () => {
   const email = 'uji.mhs@gmail.com';
   const reg = await post('/auth/register', { role: 'mahasiswa', nama: 'Uji Mahasiswa', nim_nip: '2599000001', email, password: 'abcd1234', prodi_id: 'P01', university_id: '071072', angkatan: new Date().getFullYear(), persetujuan: true });
   assert.equal(reg.status, 201);
   const l1 = await post('/auth/login', { identifier: email, password: 'abcd1234' });
   assert.equal(l1.status, 403); assert.equal((await l1.json()).code, 'EMAIL_UNVERIFIED');
-  assert.equal((await post('/auth/verify', { email, kode: '000000' })).status, 400);
-  const v = await post('/auth/verify', { email, kode: outboxCode(email) });
-  assert.equal((await v.json()).status, 'aktif');
+  const v = await clickVerify(email);
+  assert.equal(v.status, 302); assert.equal(v.headers.get('location'), '/?verifikasi=aktif#/');
+  assert.match(v.headers.get('set-cookie') || '', /mc_refresh=/); // langsung masuk setelah verifikasi
   assert.equal((await post('/auth/login', { identifier: email, password: 'abcd1234' })).status, 200);
+  const again = await fetch(base + outboxLink(email), { redirect: 'manual' });
+  assert.equal(again.headers.get('location'), '/?verifikasi=sudah#/');
 });
 
-test('konselor: verifikasi email → menunggu persetujuan → disetujui koordinator kampus → bisa masuk', async () => {
+test('konselor di kampus yang sudah terdaftar: verifikasi → menunggu persetujuan → disetujui koordinator kampus → bisa masuk', async () => {
   const email = 'uji.konselor@outlook.com';
   assert.equal((await post('/auth/register', { role: 'konselor', nama: 'Uji Konselor', nim_nip: 'NIP99001', email, password: 'abcd1234', spesialisasi: 'Akademik', university_id: '071072', persetujuan: true })).status, 201);
-  assert.equal((await (await post('/auth/verify', { email, kode: outboxCode(email) })).json()).status, 'menunggu_persetujuan');
+  assert.equal((await clickVerify(email)).headers.get('location'), '/?verifikasi=menunggu-konselor#/');
   const l1 = await post('/auth/login', { identifier: email, password: 'abcd1234' });
   assert.equal((await l1.json()).code, 'PENDING_APPROVAL');
   const koord = await login('KBK01');

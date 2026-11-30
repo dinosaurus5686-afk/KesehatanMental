@@ -1,5 +1,5 @@
 // Halaman publik PAN-JALU: web Home (isi dikelola admin), masuk, daftar, verifikasi email, lupa & reset kata sandi.
-import { state, api, esc, actions, forms, changeHandlers, inputHandlers, toast, ApiError } from './core.js';
+import { state, api, esc, actions, forms, changeHandlers, inputHandlers, toast, ApiError, setUser, openModal, closeModal } from './core.js';
 import { afterLogin, HOME } from './app.js';
 import { counselorPick } from './student.js';
 
@@ -98,6 +98,36 @@ async function homeView() {
 ${body}  </main>${footer(h)}`;
 }
 
+// ================= Masuk / daftar dengan Google =================
+// Tombol resmi Google Identity Services; tampil bila server sudah diberi MC_GOOGLE_CLIENT_ID.
+let gsiLoading = null;
+const loadGsi = () => gsiLoading || (gsiLoading = new Promise((ok, no) => { const sc = document.createElement('script'); sc.src = 'https://accounts.google.com/gsi/client'; sc.async = true; sc.onload = ok; sc.onerror = () => { gsiLoading = null; no(new Error('Layanan Google tidak dapat dimuat.')); }; document.head.appendChild(sc); }));
+const googleBox = (role, text) => (state.pub?.google_client_id ? `<div class="g-wrap"><div id="gBtn" data-role="${role || ''}" data-text="${text}"></div><p class="small muted center">${role ? 'Akun Google langsung terverifikasi. Kampus dan data lain diisi setelah masuk, di halaman <b>Lengkapi profil</b>.' : 'Belum punya akun? Masuk dengan Google akan membuat akun baru.'}</p></div><div class="or-sep"><span>atau</span></div>` : '');
+async function mountGoogle() {
+  const el = document.getElementById('gBtn'); if (!el || !state.pub?.google_client_id) return;
+  try { await loadGsi(); } catch (e) { el.innerHTML = `<p class="small muted">${esc(e.message)}</p>`; return; }
+  window.google.accounts.id.initialize({ client_id: state.pub.google_client_id, callback: (r) => googleSignIn(r.credential, el.dataset.role || null), ux_mode: 'popup', context: el.dataset.role ? 'signup' : 'signin' });
+  window.google.accounts.id.renderButton(el, { theme: 'outline', size: 'large', shape: 'pill', text: el.dataset.text || 'continue_with', width: Math.min(360, el.clientWidth || 320), locale: 'id' });
+}
+async function googleSignIn(credential, role) {
+  try {
+    const r = await api('/auth/google', { method: 'POST', body: { credential, role } });
+    closeModal(); await afterLogin(r);
+    location.hash = r.user.profil_lengkap ? HOME[r.user.role] : '#/lengkapi-profil';
+  } catch (e) {
+    if (e.code === 'NEED_ROLE') {
+      openModal(`<h3>Buat akun PAN-JALU</h3><p class="small muted">Akun Google ini belum terdaftar. Pilih jenis akun yang akan dibuat:</p>
+        <div class="role-pick"><button class="role-card" data-act="gRole" data-r="mahasiswa"><b>Mahasiswa</b><span>Langsung aktif. Lengkapi kampus, NIM, dan prodi setelah masuk.</span></button>
+        <button class="role-card" data-act="gRole" data-r="konselor"><b>Konselor / Psikolog</b><span>Lengkapi kampus & profesi setelah masuk. Pendaftar pertama di kampusnya langsung aktif.</span></button></div>
+        <p class="small muted">Koordinator Layanan BK mendaftar melalui formulir biasa karena memerlukan persetujuan admin.</p>`);
+      state.gCred = credential; return;
+    }
+    if (['PENDING_APPROVAL', 'REJECTED', 'INACTIVE'].includes(e.code)) { const n = document.getElementById('loginNote'); if (n) n.innerHTML = `<div class="notice ${e.code === 'PENDING_APPROVAL' ? 'info' : 'warn'}">${esc(e.message)}</div>`; else toast(e.message, 'warn'); return; }
+    toast(e.message, 'crit');
+  }
+}
+actions.gRole = (el) => googleSignIn(state.gCred, el.dataset.r);
+
 // ================= Masuk =================
 const authShell = (h, title, sub, body) => `${topnav(h, { minimal: true })}<main class="auth"><div class="auth-card"><img src="${esc(h.logo_url)}" alt="" class="auth-logo"><h1>${title}</h1>${sub ? `<p class="muted">${sub}</p>` : ''}${body}</div></main>`;
 
@@ -106,6 +136,7 @@ async function loginView() {
   const demo = state.pub?.demo;
   return authShell(h, 'Masuk ke PAN-JALU', 'Gunakan email atau NIM/NIP yang sudah terdaftar.', `
     <div id="loginNote"></div>
+    ${googleBox(null, 'signin_with')}
     <form data-form="login" class="stack" autocomplete="on">
       <label>Email atau NIM/NIP<input id="lg_id" name="identifier" required autocomplete="username"></label>
       <label>Kata sandi<input id="lg_pw" name="password" type="password" required autocomplete="current-password"></label>
@@ -132,16 +163,17 @@ forms.login = async (d) => {
 async function registerView({ role } = {}) {
   const h = homeCache || await home();
   if (!role) return authShell(h, 'Daftar akun PAN-JALU', 'Pilih jenis akun yang sesuai.', `
-    <div class="role-pick"><a class="role-card" href="#/daftar/mahasiswa"><b>Mahasiswa</b><span>Akun langsung aktif setelah email terverifikasi.</span></a>
-    <a class="role-card" href="#/daftar/konselor"><b>Konselor / Psikolog</b><span>Setelah email terverifikasi, admin atau koordinator layanan BK meninjau pendaftaran Anda.</span></a>
+    <div class="role-pick"><a class="role-card" href="#/daftar/mahasiswa"><b>Mahasiswa</b><span>Akun langsung aktif setelah email terverifikasi, atau daftar dengan Google.</span></a>
+    <a class="role-card" href="#/daftar/konselor"><b>Konselor / Psikolog</b><span>Pendaftar pertama di kampusnya langsung aktif setelah verifikasi email. Bila kampus sudah terdaftar, Koordinator Layanan BK kampus meninjau pendaftaran Anda.</span></a>
     <a class="role-card" href="#/daftar/koordinator"><b>Koordinator Layanan BK</b><span>Untuk koordinator layanan BK universitas. Setelah email terverifikasi, admin meninjau pendaftaran Anda.</span></a></div>
     <p class="center small">Sudah punya akun? <a href="#/masuk">Masuk</a></p>`);
   const mhs = role === 'mahasiswa'; const koor = role === 'koordinator';
   const domains = state.pub?.domain_email?.[mhs ? 'mahasiswa' : 'konselor'] || [];
   const y = new Date().getFullYear();
-  const [judul, sub] = { mahasiswa: ['Daftar sebagai mahasiswa', 'Akun aktif otomatis setelah email terverifikasi.'], konselor: ['Daftar sebagai konselor', 'Akun aktif setelah email terverifikasi dan disetujui admin atau koordinator layanan BK.'], koordinator: ['Daftar sebagai koordinator layanan BK', 'Akun aktif setelah email terverifikasi dan disetujui admin.'] }[role];
+  const [judul, sub] = { mahasiswa: ['Daftar sebagai mahasiswa', 'Akun aktif otomatis setelah email terverifikasi.'], konselor: ['Daftar sebagai konselor', 'Pendaftar pertama di kampusnya langsung aktif setelah verifikasi email; bila kampus sudah terdaftar, pendaftaran ditinjau Koordinator Layanan BK kampus.'], koordinator: ['Daftar sebagai koordinator layanan BK', 'Akun aktif setelah email terverifikasi dan disetujui admin.'] }[role];
   return authShell(h, judul, sub, `
     <div class="seg-tabs wide">${[['mahasiswa', 'Mahasiswa'], ['konselor', 'Konselor'], ['koordinator', 'Koordinator BK']].map(([k, l]) => `<a href="#/daftar/${k}" class="${role === k ? 'on' : ''}">${l}</a>`).join('')}</div>
+    ${koor ? '' : googleBox(role, 'signup_with')}
     <form data-form="register" data-role="${role}" class="form-grid" autocomplete="on">
       <label class="full">Nama lengkap${mhs ? '' : ' & gelar'}<input id="rg_nama" name="nama" required autocomplete="name"></label>
       <label>${mhs ? 'NIM' : 'NIP / NIDN / No. pegawai'}<input id="rg_nim" name="nim_nip" required pattern="[A-Za-z0-9.\\-]{4,30}"></label>
@@ -158,7 +190,7 @@ async function registerView({ role } = {}) {
         <label>Unit kerja<input id="rg_unit" name="unit" placeholder="UPT Bimbingan & Konseling"></label>`
       : `<label>Profesi / lisensi<input id="rg_prof" name="profesi" placeholder="Psikolog Klinis (SIPP) / Guru BK"></label>
         <label>Spesialisasi<input id="rg_spec" name="spesialisasi" placeholder="Kecemasan, akademik, keluarga…" required></label>
-        <p class="full small muted">Setelah akun disetujui Koordinator Layanan BK kampus Anda, atur fakultas & prodi yang menjadi tanggung jawab Anda di menu <b>Konseling</b>.</p>
+        <p class="full small muted">Setelah akun aktif, atur fakultas & prodi yang menjadi tanggung jawab Anda di menu <b>Konseling</b>.</p>
         <fieldset class="full pj-box"><legend>Konselor PAN-JALU (lintas kampus)</legend>
           <p class="small muted">Konselor PAN-JALU dapat dipilih langsung oleh mahasiswa dari kampus mana pun, terutama mahasiswa yang kampusnya belum memiliki konselor. Wajib disetujui admin PAN-JALU.</p>
           <label class="check"><input type="checkbox" name="independen" value="1" data-change="pjIndep"> Saya konselor/psikolog independen (tidak terikat kampus) dan mendaftar sebagai Konselor PAN-JALU</label>
@@ -169,7 +201,7 @@ async function registerView({ role } = {}) {
       <label>Ulangi kata sandi<input id="rg_pw2" name="password2" type="password" minlength="8" required autocomplete="new-password"></label>
       <p class="full small muted" id="pwHint">Minimal 8 karakter, memuat huruf dan angka.</p>
       <label class="check full"><input type="checkbox" name="persetujuan" value="1" required> Saya menyetujui kebijakan privasi PAN-JALU (versi ${esc(state.pub?.versi_kebijakan || '')}): data saya diproses untuk layanan kesehatan mental kampus, dilindungi sesuai UU No. 27 Tahun 2022, dan dapat diakses hanya oleh pihak berwenang.</label>
-      <button class="btn primary block full" type="submit">Daftar & kirim kode verifikasi</button>
+      <button class="btn primary block full" type="submit">Daftar & kirim email verifikasi</button>
     </form>
     <p class="center small">Sudah punya akun? <a href="#/masuk">Masuk</a></p>`);
 }
@@ -183,8 +215,8 @@ inputHandlers.uniSearch = (el) => {
   uniTimer = setTimeout(async () => {
     const list = await api(`/public/universities?q=${encodeURIComponent(q)}`);
     if (el.value.trim() !== q) return;
-    const mhs = document.querySelector('form[data-form=register]')?.dataset.role === 'mahasiswa';
-    box.innerHTML = (list.length ? list.map((u) => `<button type="button" class="uni-opt" data-act="uniPick" data-id="${u.id}" role="option"><b>${esc(u.nama)}</b><small>${esc(u.kota || '')}${u.provinsi ? `, ${esc(u.provinsi.replace(/^Prov\. /, ''))}` : ''} · ${esc(u.status === 'USULAN' ? 'diusulkan mahasiswa' : u.status || '')}${u.terdaftar ? ' · <span class="ok-text">sudah memakai PAN-JALU</span>' : ''}</small></button>`).join('') : '<p class="small muted">Tidak ditemukan. Coba kata lain (mis. nama kota).</p>')
+    const mhs = document.querySelector('form[data-role]')?.dataset.role === 'mahasiswa';
+    box.innerHTML = (list.length ? list.map((u) => `<button type="button" class="uni-opt" data-act="uniPick" data-id="${u.id}" role="option"><b>${esc(u.nama)}</b><small>${esc(u.kota || '')}${u.provinsi ? `, ${esc(u.provinsi.replace(/^Prov\. /, ''))}` : ''} · ${esc(u.status === 'USULAN' ? 'diusulkan mahasiswa' : u.status || '')}${u.terdaftar ? ' · <span class="ok-text">✓ sudah terdaftar di PAN-JALU</span>' : ' · belum terdaftar'}</small></button>`).join('') : '<p class="small muted">Tidak ditemukan. Coba kata lain (mis. nama kota).</p>')
       + (mhs ? '<button type="button" class="uni-opt other" data-act="uniOther"><b>Kampus saya tidak ada di daftar</b><small>Tulis nama kampusmu — kamu tetap bisa memakai PAN-JALU dan memilih Konselor PAN-JALU</small></button>' : '');
   }, 250);
 };
@@ -193,9 +225,13 @@ actions.uniPick = async (el) => {
   document.getElementById('rg_uni').value = UNI.id;
   document.getElementById('uniResults').innerHTML = '';
   document.getElementById('rg_uni_q').value = UNI.nama;
-  const role = document.querySelector('form[data-form=register]').dataset.role;
-  document.getElementById('uniPicked').innerHTML = `<div class="uni-chosen"><b>${esc(UNI.nama)}</b> <small class="muted">${esc(UNI.kota || '')} · NPSN ${esc(UNI.id)}</small></div>
-    ${role !== 'mahasiswa' && !UNI.koordinator_aktif ? `<div class="notice warn small">Kampus ini belum memiliki Koordinator Layanan BK di PAN-JALU. ${role === 'konselor' ? 'Pendaftaran Anda akan ditinjau setelah koordinator kampus aktif.' : 'Anda bisa menjadi koordinator pertama.'}</div>` : ''}`;
+  const role = document.querySelector('form[data-role]').dataset.role;
+  const note = role === 'konselor'
+    ? (!UNI.terdaftar ? '<div class="notice ok small">Kampus ini <b>belum terdaftar</b> di PAN-JALU. Anda menjadi pendaftar pertama: akun <b>langsung aktif</b> setelah email terverifikasi, tanpa menunggu persetujuan.</div>'
+      : UNI.koordinator_aktif ? '<div class="notice info small">Kampus ini <b>sudah terdaftar</b>. Setelah email terverifikasi, pendaftaran Anda ditinjau <b>Koordinator Layanan BK</b> kampus.</div>'
+      : '<div class="notice info small">Kampus ini <b>sudah terdaftar</b> tetapi belum memiliki Koordinator Layanan BK. Setelah email terverifikasi, pendaftaran Anda ditinjau <b>admin PAN-JALU</b>.</div>')
+    : role === 'koordinator' ? `<div class="notice info small">${UNI.koordinator_aktif ? 'Kampus ini sudah memiliki Koordinator Layanan BK aktif. ' : UNI.terdaftar ? 'Kampus ini sudah terdaftar di PAN-JALU. ' : 'Kampus ini belum terdaftar — Anda bisa menjadi koordinator pertama. '}Setelah email terverifikasi, pendaftaran koordinator selalu ditinjau <b>admin PAN-JALU</b>.</div>` : '';
+  document.getElementById('uniPicked').innerHTML = `<div class="uni-chosen"><b>${esc(UNI.nama)}</b> <small class="muted">${esc(UNI.kota || '')} · NPSN ${esc(UNI.id)} · ${UNI.terdaftar ? '<span class="ok-text">✓ sudah terdaftar</span>' : 'belum terdaftar'}</small></div>${note}`;
   if (role === 'mahasiswa') renderCampus();
 };
 actions.uniOther = () => {
@@ -247,42 +283,37 @@ forms.register = async (d, f) => {
 };
 
 // ================= Verifikasi email =================
+// Tidak ada kode: pengguna cukup mengklik tombol "Verifikasi email" di email, lalu otomatis kembali ke Home.
 let cooldownUntil = 0;
 async function verifyView() {
   const h = homeCache || await home();
   const email = getPending();
-  return authShell(h, 'Verifikasi email', email ? `Kami mengirim kode 6 digit ke <b>${esc(email)}</b>. Periksa juga folder spam.` : 'Masukkan email pendaftaran dan kode 6 digit dari email kami.', `
-    ${(state.mailMode || state.pub?.mail_mode) === 'outbox' ? '<div class="notice warn small">Mode pengembangan: server belum terhubung ke SMTP, jadi email belum benar-benar terkirim. Kode tercatat di konsol server dan folder <span class="mono">data/outbox</span>.</div>' : ''}
-    <form data-form="verify" class="stack">
-      <label>Email<input id="vf_email" name="email" type="email" value="${esc(email)}" required></label>
-      <label>Kode verifikasi<input id="vf_code" name="kode" inputmode="numeric" autocomplete="one-time-code" pattern="\\d{6}" maxlength="6" required class="code-input" placeholder="••••••"></label>
-      <button class="btn primary block" type="submit">Verifikasi</button>
-    </form>
-    <p class="center small">Tidak menerima email? <button class="link" data-act="resend" id="resendBtn">Kirim ulang kode</button></p>`);
+  return authShell(h, 'Cek email Anda', email ? `Kami mengirim email verifikasi ke <b>${esc(email)}</b>.` : 'Buka email verifikasi dari PAN-JALU.', `
+    ${(state.mailMode || state.pub?.mail_mode) === 'outbox' ? '<div class="notice warn small">Mode pengembangan: server belum terhubung ke SMTP, jadi email belum benar-benar terkirim. Tautan verifikasi tercatat di konsol server dan folder <span class="mono">data/outbox</span>.</div>' : ''}
+    <ol class="verify-steps"><li>Buka kotak masuk email Anda (periksa juga folder <b>Spam/Promosi</b>).</li><li>Klik tombol <b>Verifikasi email</b> pada email dari PAN-JALU.</li><li>Anda otomatis kembali ke halaman utama PAN-JALU — akun yang langsung aktif sudah dalam keadaan masuk.</li></ol>
+    <form data-form="resend" class="stack"><label>Email pendaftaran<input id="vf_email" name="email" type="email" value="${esc(email)}" required></label>
+      <button class="btn ghost block" type="submit" id="resendBtn">Kirim ulang email verifikasi</button></form>
+    <p class="center small"><a href="#/">Kembali ke Home</a></p>`);
 }
-forms.verify = async (d) => {
-  const r = await api('/auth/verify', { method: 'POST', body: d });
-  setPending(''); location.hash = r.role === 'mahasiswa' ? '#/terverifikasi' : `#/terverifikasi/${r.role}`;
-};
-actions.resend = async (el) => {
-  const email = document.getElementById('vf_email').value.trim();
+forms.resend = async (d, f) => {
+  const email = (d.email || '').trim();
   if (!email) return toast('Isi email terlebih dahulu.', 'warn');
   if (Date.now() < cooldownUntil) return toast(`Tunggu ${Math.ceil((cooldownUntil - Date.now()) / 1000)} detik.`, 'warn');
   await api('/auth/resend', { method: 'POST', body: { email } });
-  setPending(email); cooldownUntil = Date.now() + 60000; toast('Kode baru dikirim bila email terdaftar dan belum terverifikasi.');
-  el.disabled = true; setTimeout(() => { if (el.isConnected) el.disabled = false; }, 60000);
+  setPending(email); cooldownUntil = Date.now() + 60000; toast('Email verifikasi baru dikirim bila email terdaftar dan belum terverifikasi.');
+  const b = f.querySelector('button'); b.disabled = true; setTimeout(() => { if (b.isConnected) b.disabled = false; }, 60000);
 };
 
 async function verifiedView({ role } = {}) {
   const h = homeCache || await home();
-  const wait = { konselor: 'konselor kini <b>menunggu persetujuan admin atau koordinator layanan BK</b>', koordinator: 'koordinator layanan BK kini <b>menunggu persetujuan admin</b>' }[role];
+  const wait = { konselor: 'konselor kini <b>menunggu persetujuan Koordinator Layanan BK kampus atau admin</b>', koordinator: 'koordinator layanan BK kini <b>menunggu persetujuan admin</b>' }[role];
   return wait
     ? authShell(h, 'Email terverifikasi', '', `<div class="notice info">Terima kasih. Pendaftaran Anda sebagai ${wait}. Kami akan mengirim email begitu akun Anda disetujui.</div><a class="btn ghost block" href="#/">Kembali ke Home</a>`)
     : authShell(h, 'Email terverifikasi', '', '<div class="notice ok">Akun mahasiswamu sudah aktif. Silakan masuk dan mulai dengan asesmen pertamamu.</div><a class="btn primary block" href="#/masuk">Masuk sekarang</a>');
 }
 async function verifyFailView() {
   const h = homeCache || await home();
-  return authShell(h, 'Tautan tidak berlaku', '', '<div class="notice warn">Tautan verifikasi sudah kedaluwarsa, sudah dipakai, atau tidak valid. Masukkan kode dari email terbaru, atau minta kode baru.</div><a class="btn primary block" href="#/verifikasi">Masukkan kode / kirim ulang</a>');
+  return authShell(h, 'Tautan tidak berlaku', '', '<div class="notice warn">Tautan verifikasi sudah kedaluwarsa, sudah dipakai, atau tidak valid. Minta email verifikasi baru.</div><a class="btn primary block" href="#/verifikasi">Kirim ulang email verifikasi</a>');
 }
 
 // ================= Lupa & reset kata sandi =================
@@ -319,13 +350,63 @@ forms.reset = async (d, f) => {
   toast('Kata sandi diperbarui. Silakan masuk.'); location.hash = '#/masuk';
 };
 
+// ================= Lengkapi profil (akun dari Google) =================
+async function completeView() {
+  const h = homeCache || await home();
+  const u = state.user;
+  if (!u) { location.hash = '#/masuk'; return ''; }
+  if (u.profil_lengkap) { location.hash = HOME[u.role]; return ''; }
+  const mhs = u.role === 'mahasiswa'; const y = new Date().getFullYear(); UNI = null;
+  return authShell(h, 'Lengkapi profil', `Akun Google <b>${esc(u.email)}</b> sudah terverifikasi. Lengkapi data berikut untuk mulai memakai PAN-JALU sebagai <b>${mhs ? 'mahasiswa' : 'konselor'}</b>.`, `
+    <form data-form="completeProfile" data-role="${u.role}" class="form-grid" autocomplete="on">
+      <label class="full">Nama lengkap${mhs ? '' : ' & gelar'}<input name="nama" required value="${esc(u.nama)}" autocomplete="name"></label>
+      <label>${mhs ? 'NIM' : 'NIP / NIDN / No. pegawai'}<input name="nim_nip" required pattern="[A-Za-z0-9.\\-]{4,30}"></label>
+      <label>Nomor telepon/WhatsApp<input name="telepon" inputmode="tel" autocomplete="tel"></label>
+      <div class="full uni-field"><label>Perguruan tinggi<input id="rg_uni_q" type="search" data-input="uniSearch" placeholder="Ketik nama kampus, singkatan, atau kota…" autocomplete="off"></label>
+        <input type="hidden" name="university_id" id="rg_uni"><div id="uniResults" class="uni-results" role="listbox"></div><div id="uniPicked"></div>
+        <small class="muted">Data perguruan tinggi dari referensi Kemendikdasmen. Kampus bertanda <span class="ok-text">✓ sudah terdaftar</span> telah memiliki konselor/koordinator di PAN-JALU.</small></div>
+      ${mhs ? `<div class="full" id="rg_campus"></div>
+        <label>Angkatan<select name="angkatan" required>${Array.from({ length: 8 }, (_, i) => y - i).map((v) => `<option>${v}</option>`).join('')}</select></label>
+        <label>Kelas<input name="kelas" maxlength="3" placeholder="A"></label>
+        <label>Jenis kelamin<select name="gender"><option value="">Tidak ingin menyebutkan</option><option value="L">Laki-laki</option><option value="P">Perempuan</option></select></label>`
+      : `<label>Profesi / lisensi<input name="profesi" placeholder="Psikolog Klinis (SIPP) / Guru BK"></label>
+        <label>Spesialisasi<input name="spesialisasi" placeholder="Kecemasan, akademik, keluarga…" required></label>
+        <fieldset class="full pj-box"><legend>Konselor PAN-JALU (lintas kampus)</legend>
+          <label class="check"><input type="checkbox" name="independen" value="1" data-change="pjIndep"> Saya konselor/psikolog independen (tidak terikat kampus) dan mendaftar sebagai Konselor PAN-JALU</label>
+          <label class="check"><input type="checkbox" name="ajukan_panjalu" value="1" data-change="pjToggle"> Ajukan juga akun kampus saya sebagai Konselor PAN-JALU</label>
+          <label id="pj_alasan" hidden>Alasan & pengalaman pendampingan<textarea name="alasan_panjalu" rows="2" maxlength="1000"></textarea></label></fieldset>`}
+      <fieldset class="full"><legend>Kata sandi (opsional)</legend><p class="small muted">Buat kata sandi bila ingin juga bisa masuk dengan ${mhs ? 'NIM' : 'NIP'}/email tanpa Google. Bisa juga dibuat nanti di menu Profil.</p>
+        <div class="form-grid inner"><label>Kata sandi<input name="password" type="password" minlength="8" autocomplete="new-password"></label><label>Ulangi kata sandi<input name="password2" type="password" minlength="8" autocomplete="new-password"></label></div></fieldset>
+      <label class="check full"><input type="checkbox" name="persetujuan" value="1" required> Saya menyetujui kebijakan privasi PAN-JALU (versi ${esc(state.pub?.versi_kebijakan || '')}): data saya diproses untuk layanan kesehatan mental kampus, dilindungi sesuai UU No. 27 Tahun 2022, dan dapat diakses hanya oleh pihak berwenang.</label>
+      <button class="btn primary block full" type="submit">Simpan & mulai</button>
+    </form>
+    <p class="center small"><button class="link" data-act="logout">Keluar</button></p>`);
+}
+forms.completeProfile = async (d, f) => {
+  if ((d.password || d.password2) && d.password !== d.password2) return toast('Ulangan kata sandi tidak sama.', 'warn');
+  const role = f.dataset.role; const indep = role === 'konselor' && !!d.independen;
+  if (!d.university_id && !indep && !(UNI?.baru && d.kb_nama)) return toast('Pilih perguruan tinggi dari daftar pencarian.', 'warn');
+  if ((indep || d.ajukan_panjalu) && (d.alasan_panjalu || '').trim().length < 10) return toast('Tuliskan alasan & pengalaman Anda sebagai Konselor PAN-JALU (minimal 10 karakter).', 'warn');
+  const body = { ...d, persetujuan: !!d.persetujuan, independen: indep, ajukan_panjalu: !!d.ajukan_panjalu || indep, ...(UNI?.baru && !d.university_id ? { kampus_baru: { nama: d.kb_nama, kota: d.kb_kota } } : {}),
+    angkatan: Number(d.angkatan), konselor_ids: Object.keys(d).filter((k) => k.startsWith('k_')).map((k) => k.slice(2)) };
+  if (body.prodi_id === '__baru' || (role === 'mahasiswa' && !body.prodi_id && d.pb_nama)) { body.prodi_id = ''; body.prodi_baru = { nama: d.pb_nama, fakultas: d.pb_fak, jenjang: d.pb_jenjang }; }
+  for (const k of Object.keys(body)) if (/^(k_|pb_|kb_)/.test(k)) delete body[k];
+  delete body.password2;
+  const r = await api('/users/me/complete', { method: 'POST', body });
+  if (r.status === 'aktif') { setUser(r.user); await afterLogin(); toast('Profil tersimpan. Selamat datang di PAN-JALU!'); location.hash = HOME[r.user.role]; return; }
+  state.token = null; setUser(null);
+  const h = homeCache || await home();
+  document.getElementById('app').innerHTML = authShell(h, 'Profil tersimpan', '', `<div class="notice info">${esc(r.pesan)}</div><a class="btn ghost block" href="#/">Kembali ke Home</a>`);
+};
+
 void changeHandlers; void ApiError;
 export const publicViews = {
   '': { render: homeView },
-  masuk: { title: 'Masuk', render: loginView, guestOnly: true },
+  masuk: { title: 'Masuk', render: loginView, guestOnly: true, after: mountGoogle },
   daftar: { title: 'Daftar', render: registerView, guestOnly: true },
-  'daftar/:role': { title: 'Daftar', render: (p) => registerView({ role: ['mahasiswa', 'konselor', 'koordinator'].includes(p.role) ? p.role : undefined }), guestOnly: true },
+  'daftar/:role': { title: 'Daftar', render: (p) => registerView({ role: ['mahasiswa', 'konselor', 'koordinator'].includes(p.role) ? p.role : undefined }), guestOnly: true, after: mountGoogle },
   verifikasi: { title: 'Verifikasi email', render: verifyView, guestOnly: true },
+  'lengkapi-profil': { title: 'Lengkapi profil', render: completeView },
   terverifikasi: { title: 'Email terverifikasi', render: verifiedView },
   'terverifikasi/:role': { title: 'Email terverifikasi', render: verifiedView },
   'verifikasi-gagal': { title: 'Verifikasi gagal', render: verifyFailView },

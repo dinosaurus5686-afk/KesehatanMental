@@ -16,6 +16,8 @@ function authenticate(req, _res, next) {
   if (req.headers['x-peran'] === 'koordinator' && user.role === 'konselor' && get("SELECT 1 AS x FROM coordinator_claims WHERE user_id = ? AND status = 'disetujui'", user.id)) {
     req.user = { ...user, role: 'koordinator', peran_asli: 'konselor', rangkap: true };
   } else req.user = user;
+  // Akun Google yang profilnya belum lengkap hanya dapat memakai rute profil sampai profil dilengkapi
+  if (user.profil_lengkap === 0 && !/^\/api\/(users\/me|campus|reference|notifications|public\/)/.test(req.originalUrl)) return next(new HttpError(403, 'Lengkapi profil Anda terlebih dahulu.', 'PROFILE_INCOMPLETE'));
   next();
 }
 

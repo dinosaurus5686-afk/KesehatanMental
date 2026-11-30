@@ -167,6 +167,11 @@ CREATE INDEX IF NOT EXISTS ix_views_user ON content_views(user_id, waktu);
   // v7: Konselor PAN-JALU (lintas kampus) — jenis pilihan konselor & penanda pemilihan konselor saat login pertama
   add('student_counselors', 'jenis', "TEXT NOT NULL DEFAULT 'kampus'");
   add('users', 'pilih_konselor_pada', 'TEXT');
+  // Masuk/daftar dengan Google: akun tertaut ke Google, profil dilengkapi setelah masuk, kata sandi belum dibuat
+  add('users', 'google_sub', 'TEXT');
+  add('users', 'profil_lengkap', 'INTEGER NOT NULL DEFAULT 1');
+  add('users', 'sandi_diatur', 'INTEGER NOT NULL DEFAULT 1');
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS ux_users_google ON users(google_sub) WHERE google_sub IS NOT NULL');
   db.exec('CREATE INDEX IF NOT EXISTS ix_views_content ON content_views(content_id, waktu)');
   db.exec('CREATE INDEX IF NOT EXISTS ix_users_univ ON users(university_id, role); CREATE INDEX IF NOT EXISTS ix_prodi_univ ON prodi(university_id); CREATE INDEX IF NOT EXISTS ix_sc_c ON student_counselors(counselor_id)');
 }
