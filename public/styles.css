@@ -1124,3 +1124,9 @@ tr.imp-err td { background: rgba(229, 72, 77, .07); }
 .or-sep::before, .or-sep::after { content: ''; flex: 1; height: 1px; background: var(--line); }
 .verify-steps { margin: .4rem 0 1.1rem; padding-left: 1.2rem; display: grid; gap: .45rem; color: var(--ink); }
 .role-pick button.role-card { text-align: left; font: inherit; cursor: pointer; }
+
+/* ---------- Ruang Psikoedukasi: rekomendasi asesmen vs bisa diakses kapan saja ---------- */
+.cs-sec { margin-top: 1.4rem; }
+.cs-sec > h2 { font-size: 1.15rem; margin: 0 0 .35rem; }
+.content-card .kw-hit { color: var(--accent); font-weight: 600; }
+.thumb .chip.ok.sug { background: var(--ok); color: #fff; }

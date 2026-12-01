@@ -6,7 +6,7 @@ const crypto = require('node:crypto');
 const { all, get, run, insert, update, audit, nowIso } = require('../db');
 const { DATA_DIR } = require('../security');
 const { fail, requireRole, str } = require('../http');
-const { latestAssessment, isOnline, scopedStudentIds, notify, activePeer, displayName, visibleContent } = require('../services');
+const { latestAssessment, isOnline, scopedStudentIds, notify, activePeer, displayName, visibleContent, counselorContent, contentRecommendations } = require('../services');
 const { CONTENT_TYPES, CONTENT_CATEGORIES, KEYWORDS, ITEMS, DIMENSIONS } = require('../reference');
 const campus = require('../campus');
 
@@ -38,7 +38,7 @@ function adoptionInfo(c, viewer) {
 }
 // Hak lihat/ubah per peran: mahasiswa → konten kampusnya yang terbit; konselor → pustaka admin yang terbit + konten konselor kampusnya; admin → pustaka admin
 function canSee(user, c) {
-  if (user.role === 'mahasiswa') return !!get(`SELECT 1 AS x FROM content_items WHERE id = ? AND ${visibleContent(user.university_id).where}`, c.id, ...visibleContent(user.university_id).params);
+  if (user.role === 'mahasiswa') { const v = visibleContent(user.university_id, user.id); return !!get(`SELECT 1 AS x FROM content_items WHERE id = ? AND ${v.where}`, c.id, ...v.params); }
   if (user.role === 'konselor') return (c.sumber === 'admin' && c.status === 'published') || (c.sumber === 'konselor' && c.university_id === user.university_id);
   if (user.role === 'admin') return c.sumber === 'admin';
   return false;
@@ -49,7 +49,7 @@ const canEdit = (user, c) => (user.role === 'admin' ? c.sumber === 'admin' : use
 r.get('/content', (req, res) => {
   const isStudent = req.user.role === 'mahasiswa';
   const where = []; const p = [];
-  if (isStudent) { const v = visibleContent(req.user.university_id); where.push(v.where); p.push(...v.params); }
+  if (isStudent) { const v = visibleContent(req.user.university_id, req.user.id); where.push(v.where); p.push(...v.params); }
   else if (req.user.role === 'konselor' && req.query.sumber === 'admin') where.push("sumber = 'admin' AND status = 'published'"); // pustaka admin untuk ditinjau & dipakai
   else if (req.user.role === 'konselor') { where.push("sumber = 'konselor' AND university_id = ?"); p.push(req.user.university_id); } // konten buatan konselor kampus
   else if (req.user.role === 'admin') where.push("sumber = 'admin'");
@@ -62,16 +62,20 @@ r.get('/content', (req, res) => {
   const kw = str(req.query.kata_kunci, 80);
   if (kw) { where.push('kata_kunci LIKE ?'); p.push(`%"${kw}"%`); }
   const rows = all(`SELECT * FROM content_items ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY updated_at DESC`, ...p);
-  let saran = new Map();
+  // Mahasiswa: (1) konten PRIORITAS dari kata kunci butir asesmen terakhir yang menunjukkan pelemahan (3 teratas) dan saran
+  // konselor; (2) konten lain yang cocok dengan hasil asesmen; (3) sisanya tetap dapat diakses kapan saja.
+  let saran = new Map(); const prioritas = new Map(); const cocok = new Map(); let adaAsesmen = false;
   if (isStudent) {
     const a = latestAssessment(req.user.id);
+    adaAsesmen = !!a;
     for (const rec of a?.rekomendasi || []) if (rec.jenis === 'konten') saran.set(rec.target_id, rec.sumber === 'konselor' ? 'Disarankan konselor' : rec.alasan);
+    if (a) contentRecommendations({ butir_pemicu: a.butir_pemicu }, 1000, req.user.university_id, req.user.id).forEach((x, i) => { cocok.set(x.target_id, x.kata_kunci_cocok); if (i < 3) prioritas.set(x.target_id, i + 1); });
   }
   const viewed = isStudent ? new Set(all('SELECT DISTINCT content_id FROM content_views WHERE user_id = ?', req.user.id).map((x) => x.content_id)) : new Set();
   const withAdopt = !isStudent && (req.user.role === 'admin' || req.query.sumber === 'admin');
-  const out = rows.map((c) => contentView(c, { disarankan: saran.has(c.id), alasan_saran: saran.get(c.id) || null, sudah_dibuka: viewed.has(c.id), ...(withAdopt ? { pemakaian: adoptionInfo(c, req.user) } : {}), pembuat: !isStudent ? get('SELECT nama FROM users WHERE id = ?', c.dibuat_oleh)?.nama : undefined }));
-  if (isStudent) out.sort((a, b) => b.disarankan - a.disarankan);
-  res.json({ items: out });
+  const out = rows.map((c) => contentView(c, { disarankan: saran.has(c.id) || prioritas.has(c.id), alasan_saran: saran.get(c.id) || null, prioritas: prioritas.get(c.id) || null, sesuai_asesmen: cocok.has(c.id), kata_kunci_cocok: cocok.get(c.id) || [], sudah_dibuka: viewed.has(c.id), ...(withAdopt ? { pemakaian: adoptionInfo(c, req.user) } : {}), pembuat: !isStudent ? get('SELECT nama FROM users WHERE id = ?', c.dibuat_oleh)?.nama : undefined }));
+  if (isStudent) out.sort((a, b) => (b.disarankan - a.disarankan) || ((a.prioritas || 9) - (b.prioritas || 9)) || (b.sesuai_asesmen - a.sesuai_asesmen));
+  res.json({ items: out, ada_asesmen: adaAsesmen });
 });
 
 r.get('/content/:id', (req, res) => {
@@ -180,7 +184,7 @@ r.get('/content-stats', konselor, (req, res) => {
     const { ITEMS } = require('../reference');
     for (const b of JSON.parse(a.hasil_json).butir_pemicu || []) for (const k of ITEMS.find((x) => x.no === b.no).kata_kunci) kwNeed.set(k, (kwNeed.get(k) || 0) + 1);
   }
-  const v = visibleContent(req.user.university_id);
+  const v = counselorContent(req.user);
   const published = all(`SELECT kata_kunci FROM content_items WHERE ${v.where}`, ...v.params).flatMap((c) => JSON.parse(c.kata_kunci || '[]').map((k) => k.toLowerCase()));
   const gaps = [...kwNeed].map(([k, n]) => ({ kata_kunci: k, mahasiswa: n, konten_tersedia: published.filter((x) => x === k.toLowerCase()).length })).sort((a, b) => (b.mahasiswa - a.mahasiswa) || (a.konten_tersedia - b.konten_tersedia));
   res.json({

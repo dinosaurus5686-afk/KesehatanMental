@@ -607,12 +607,28 @@ async function content({ kategori } = {}) {
   <form data-form="cfSearch" class="filters row wrap">
     <select id="cf_type" name="type" aria-label="Format"><option value="">Semua format</option>${Object.entries(types).map(([k, l]) => `<option value="${k}" ${CF.type === k ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>
     <input id="cf_q" name="q" value="${esc(CF.q)}" placeholder="Cari judul, deskripsi, kata kunci…" type="search"><button class="btn ghost" type="submit">Terapkan</button></form>
-  ${res.items.some((c) => c.disarankan) ? '<p class="small muted">Konten berlabel <span class="chip accent">Prioritas</span> adalah 3 konten paling urgen dari kata kunci butir asesmenmu yang menunjukkan pelemahan, atau saran konselor. Setiap konten dilengkapi Refleksi GURU.</p>' : ''}
-  <div class="content-grid">${res.items.length ? res.items.map((c) => `<a class="card content-card" href="#/s/psikoedukasi/konten/${c.id}">
-    <div class="thumb"><img src="${esc(c.thumbnail_url || `/thumbs/${c.kategori}.svg`)}" alt="" loading="lazy"><span class="chip">${esc(types[c.tipe])}</span>${c.disarankan ? `<span class="chip accent sug">${esc(c.alasan_saran?.match(/^Prioritas \d/)?.[0] || 'Disarankan')}</span>` : ''}</div>
+  ${contentSections(res, types)}`;
+}
+// Dua kelompok konten: (1) rekomendasi dari hasil asesmen (bertanda Prioritas / Disarankan konselor / Sesuai asesmenmu),
+// (2) konten lain yang dapat diakses kapan saja tanpa kaitan dengan hasil asesmen.
+function contentCard(c, types) {
+  const tag = c.alasan_saran === 'Disarankan konselor' ? 'Disarankan konselor' : c.prioritas ? `Prioritas ${c.prioritas}` : c.sesuai_asesmen ? 'Sesuai asesmenmu' : '';
+  return `<a class="card content-card" href="#/s/psikoedukasi/konten/${c.id}">
+    <div class="thumb"><img src="${esc(c.thumbnail_url || `/thumbs/${c.kategori}.svg`)}" alt="" loading="lazy"><span class="chip">${esc(types[c.tipe])}</span>${tag ? `<span class="chip ${c.prioritas || c.alasan_saran === 'Disarankan konselor' ? 'accent' : 'ok'} sug">${esc(tag)}</span>` : ''}</div>
     <div class="cc-body"><b>${esc(c.judul)}</b><span class="muted small">${esc(c.ringkasan || '')}</span>
-
-    <span class="meta"><span>${esc(domainLabel(c.kategori))}</span><span class="mono">${esc(c.durasi_atau_halaman || '')}${c.sudah_dibuka ? ' · ✓ dibuka' : ''}</span></span></div></a>`).join('') : empty('Tidak ada konten', 'Coba ubah filter atau kata kunci.')}</div>`;
+    ${c.kata_kunci_cocok?.length ? `<span class="small kw-hit">Cocok dengan hasil asesmenmu: ${esc(c.kata_kunci_cocok.slice(0, 3).join(', '))}</span>` : ''}
+    <span class="meta"><span>${esc(domainLabel(c.kategori))}</span><span class="mono">${esc(c.durasi_atau_halaman || '')}${c.sudah_dibuka ? ' · ✓ dibuka' : ''}</span></span></div></a>`;
+}
+function contentSections(res, types) {
+  if (!res.items.length) return empty('Belum ada konten', CF.kategori || CF.type || CF.q ? 'Coba ubah filter atau kata kunci.' : 'Konten psikoedukasi akan muncul di sini setelah konselormu menyetujuinya.');
+  const rek = res.items.filter((c) => c.disarankan || c.sesuai_asesmen);
+  const lain = res.items.filter((c) => !c.disarankan && !c.sesuai_asesmen);
+  const grid = (list) => `<div class="content-grid">${list.map((c) => contentCard(c, types)).join('')}</div>`;
+  return `<section class="cs-sec"><h2>Rekomendasi dari hasil asesmenmu</h2>
+      ${!res.ada_asesmen ? `<div class="notice info">Isi <a href="#/s/asesmen">asesmen IKDKM-M</a> untuk mendapatkan konten prioritas sesuai kebutuhanmu.</div>`
+        : rek.length ? `<p class="small muted">Label <span class="chip accent">Prioritas 1–3</span> menandai konten paling urgen dari kata kunci butir asesmen yang menunjukkan pelemahan; <span class="chip accent">Disarankan konselor</span> dipilih konselormu; <span class="chip ok">Sesuai asesmenmu</span> juga berkaitan dengan hasilmu. Setelah mempelajari, isi Refleksi GURU.</p>${grid(rek)}`
+        : '<p class="muted">Belum ada konten yang cocok dengan hasil asesmenmu saat ini. Konten baru yang disetujui konselor akan otomatis muncul di sini bila sesuai.</p>'}</section>
+    ${lain.length ? `<section class="cs-sec"><h2>Bisa diakses kapan saja</h2><p class="small muted">Konten lain yang dapat kamu pelajari sewaktu-waktu, tanpa harus berkaitan dengan hasil asesmen.</p>${grid(lain)}</section>` : ''}`;
 }
 actions.cfKat = (el) => { CF.kategori = el.dataset.k; rerender(); };
 forms.cfSearch = (d) => { CF.type = d.type || ''; CF.kw = d.kw || ''; CF.q = d.q || ''; rerender(); };

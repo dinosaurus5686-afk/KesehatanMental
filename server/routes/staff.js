@@ -4,7 +4,7 @@ const ExcelJS = require('exceljs');
 const { all, get, run, insert, update, nowIso, audit, getConfig } = require('../db');
 const { enc, dec } = require('../security');
 const { fail, requireRole, str, rateLimit } = require('../http');
-const { latestAssessment, assessmentDetail, canAccessStudent, scopedStudentIds, displayName, notify, counselorScope, effectiveSchedule, recommendationsFor, dimLabel, coordinators, caseCode, visibleContent, isPanjalu } = require('../services');
+const { latestAssessment, assessmentDetail, canAccessStudent, scopedStudentIds, displayName, notify, counselorScope, effectiveSchedule, recommendationsFor, dimLabel, coordinators, caseCode, visibleContent, counselorContent, isPanjalu } = require('../services');
 const { DIMENSIONS, SUPPORT, SERVICE_RECS, COUNSELING_TOPICS, QUADRANTS, NORMS } = require('../reference');
 const ai = require('../ai');
 const pdfx = require('../pdf');
@@ -419,7 +419,7 @@ r.post('/assessment-reminders/broadcast', konselor, (req, res) => {
 });
 
 r.get('/recommendation-targets', konselor, (req, res) => res.json({
-  konten: (() => { const v = visibleContent(req.user.university_id); return all(`SELECT id, judul, tipe, kategori, kata_kunci FROM content_items WHERE ${v.where} ORDER BY judul`, ...v.params).map((c) => ({ ...c, kata_kunci: JSON.parse(c.kata_kunci) })); })(), // konten yang dapat diakses mahasiswa kampus ini
+  konten: (() => { const v = counselorContent(req.user); return all(`SELECT id, judul, tipe, kategori, kata_kunci FROM content_items WHERE ${v.where} ORDER BY judul`, ...v.params).map((c) => ({ ...c, kata_kunci: JSON.parse(c.kata_kunci) })); })(), // konten yang dapat diakses mahasiswa kampus ini
   komunitas: all("SELECT id, nama FROM community_groups WHERE status = 'aktif' AND university_id IS ? ORDER BY nama", req.user.university_id),
   workbook: DIMENSIONS.map((d) => ({ id: d.kode, nama: `Konten & Refleksi GURU: ${d.label}` })),
 }));
@@ -430,7 +430,7 @@ r.post('/assessments/:id/recommendations', konselor, (req, res) => {
   const jenisOk = ['konten', 'konseling', 'komunitas', 'workbook', 'relaksasi', 'peer', 'lainnya'];
   if (!jenisOk.includes(b.jenis)) fail(400, 'Pilih jenis rekomendasi.');
   let judul = str(b.judul, 200); let target = null;
-  if (b.jenis === 'konten') { const v = visibleContent(req.user.university_id); const c = get(`SELECT id, judul FROM content_items WHERE id = ? AND ${v.where}`, b.target_id, ...v.params); if (!c) fail(400, 'Pilih konten yang sudah dipublikasikan untuk kampus Anda.'); target = c.id; judul = judul || c.judul; }
+  if (b.jenis === 'konten') { const v = visibleContent(get('SELECT university_id FROM users WHERE id = ?', a.user_id)?.university_id, a.user_id); const c = get(`SELECT id, judul FROM content_items WHERE id = ? AND ${v.where}`, b.target_id, ...v.params); if (!c) fail(400, 'Konten ini belum dapat diakses mahasiswa tersebut. Setujui dulu konten di Psikoedukasi → Konten hasil review ("Gunakan untuk kampus saya").'); target = c.id; judul = judul || c.judul; }
   if (b.jenis === 'komunitas') { const g = get("SELECT id, nama FROM community_groups WHERE id = ? AND status = 'aktif'", b.target_id); if (!g) fail(400, 'Pilih grup komunitas aktif.'); target = g.id; judul = judul || `Gabung grup ${g.nama}`; }
   if (b.jenis === 'workbook') { const d = DIMENSIONS.find((x) => x.kode === b.target_id); if (!d) fail(400, 'Pilih dimensi.'); target = d.kode; judul = judul || `Pelajari konten & tulis Refleksi GURU: ${d.label}`; }
   judul = judul || { konseling: 'Konseling profesional', relaksasi: 'Latihan di Ruang Relaksasi', peer: 'Ngobrol dengan peer counselor', lainnya: '' }[b.jenis];
