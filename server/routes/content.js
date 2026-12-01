@@ -64,17 +64,20 @@ r.get('/content', (req, res) => {
   const rows = all(`SELECT * FROM content_items ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY updated_at DESC`, ...p);
   // Mahasiswa: (1) konten PRIORITAS dari kata kunci butir asesmen terakhir yang menunjukkan pelemahan (3 teratas) dan saran
   // konselor; (2) konten lain yang cocok dengan hasil asesmen; (3) sisanya tetap dapat diakses kapan saja.
-  let saran = new Map(); const prioritas = new Map(); const cocok = new Map(); let adaAsesmen = false;
+  let saran = new Map(); const prioritas = new Map(); const cocok = new Map(); const peringkat = new Map(); let adaAsesmen = false;
   if (isStudent) {
     const a = latestAssessment(req.user.id);
     adaAsesmen = !!a;
     for (const rec of a?.rekomendasi || []) if (rec.jenis === 'konten') saran.set(rec.target_id, rec.sumber === 'konselor' ? 'Disarankan konselor' : rec.alasan);
-    if (a) contentRecommendations({ butir_pemicu: a.butir_pemicu }, 1000, req.user.university_id, req.user.id).forEach((x, i) => { cocok.set(x.target_id, x.kata_kunci_cocok); if (i < 3) prioritas.set(x.target_id, i + 1); });
+    if (a) contentRecommendations({ butir_pemicu: a.butir_pemicu }, 1000, req.user.university_id, req.user.id).forEach((x, i) => { cocok.set(x.target_id, x.kata_kunci_cocok); peringkat.set(x.target_id, i); if (i < 3) prioritas.set(x.target_id, i + 1); });
   }
   const viewed = isStudent ? new Set(all('SELECT DISTINCT content_id FROM content_views WHERE user_id = ?', req.user.id).map((x) => x.content_id)) : new Set();
   const withAdopt = !isStudent && (req.user.role === 'admin' || req.query.sumber === 'admin');
   const out = rows.map((c) => contentView(c, { disarankan: saran.has(c.id) || prioritas.has(c.id), alasan_saran: saran.get(c.id) || null, prioritas: prioritas.get(c.id) || null, sesuai_asesmen: cocok.has(c.id), kata_kunci_cocok: cocok.get(c.id) || [], sudah_dibuka: viewed.has(c.id), ...(withAdopt ? { pemakaian: adoptionInfo(c, req.user) } : {}), pembuat: !isStudent ? get('SELECT nama FROM users WHERE id = ?', c.dibuat_oleh)?.nama : undefined }));
-  if (isStudent) out.sort((a, b) => (b.disarankan - a.disarankan) || ((a.prioritas || 9) - (b.prioritas || 9)) || (b.sesuai_asesmen - a.sesuai_asesmen));
+  // Urutan mengikuti tingkat kesesuaian dengan kebutuhan mahasiswa (bobot kata kunci butir asesmen yang melemah),
+  // bukan kebaruan konten: saran konselor → Prioritas 1–3 → konten lain yang cocok (makin cocok makin atas) → sisanya.
+  const rank = (c) => (saran.get(c.id) === 'Disarankan konselor' ? -1 : peringkat.has(c.id) ? peringkat.get(c.id) : 1e6);
+  if (isStudent) out.sort((a, b) => rank(a) - rank(b));
   res.json({ items: out, ada_asesmen: adaAsesmen });
 });
 

@@ -44,7 +44,7 @@ test('disetujui konselor → langsung terlihat; cocok asesmen → Prioritas; lai
   assert.equal(c2.sesuai_asesmen, false); assert.equal(c2.disarankan, false); // bisa diakses kapan saja
   assert.equal((await call(mhs, `/content/${umum}`)).status, 200);
   // Rekomendasi asesmen terakhir ikut diperbarui bila konten baru masuk 3 teratas
-  const prio = r.items.filter((c) => c.prioritas).map((c) => c.id);
+  const prio = r.items.filter((c) => c.prioritas).sort((a, b) => a.prioritas - b.prioritas).map((c) => c.id);
   const me = await json(mhs, '/assessments/me');
   const rec = (await json(mhs, `/assessments/${me.at(-1).id}`)).rekomendasi.filter((x) => x.jenis === 'konten' && x.sumber === 'otomatis').map((x) => x.target_id);
   assert.deepEqual(rec, prio);
