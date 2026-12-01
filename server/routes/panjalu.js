@@ -2,7 +2,7 @@
 // yang kampusnya belum memiliki konselor. Mahasiswa memilih sendiri satu Konselor PAN-JALU (dengan persetujuan akses
 // data asesmen & perkembangan) dan dapat menggantinya kapan saja; kewenangan akses berpindah bersama pilihan itu.
 const express = require('express');
-const { all, get, run, insert, update, tx, nowIso, audit, getConfig } = require('../db');
+const { all, get, run, insert, update, tx, nowIso, audit, getConfig, setConfig } = require('../db');
 const { fail, requireRole, str } = require('../http');
 const { notify, admins, isOnline, panjaluOf, isPanjalu, panjaluClientIds, campusHasCounselor } = require('../services');
 const campus = require('../campus');
@@ -171,14 +171,35 @@ r.post('/admin/panjalu/:id/revoke', admin, (req, res) => {
   const p = appOr404(req.params.id, 'aktif');
   const catatan = str(req.body?.catatan, 500); if (catatan.length < 5) fail(400, 'Tuliskan alasan pencabutan.');
   const u = get('SELECT * FROM users WHERE id = ?', p.user_id);
+  // Pencabutan hanya mengakhiri tugas sebagai Konselor PAN-JALU; akun tetap aktif sehingga konselor tetap dapat masuk
+  // dan memperbarui informasi akunnya. Status dapat dipasang kembali oleh admin kapan saja.
   update('panjalu_counselors', p.id, { status: 'dicabut', ditinjau_oleh: req.user.id, ditinjau_pada: nowIso(), catatan });
-  // Konselor independen hanya bertugas sebagai Konselor PAN-JALU: akunnya ikut dinonaktifkan
-  if (p.independen) update('users', u.id, { status: 'nonaktif', aktif: 0, token_version: (u.token_version || 0) + 1 });
   const n = releaseClients(u.id, 'Status Konselor PAN-JALU konselormu telah berakhir.');
   inform(u, 'Status Konselor PAN-JALU dicabut admin', catatan);
   audit({ actor: req.user, aksi: 'konselor_panjalu_dicabut', entitas: 'panjalu_counselors', entitas_id: p.id, alasan: `${catatan} (${n} konseli dilepas)`, ip: req.ip });
   res.json({ ok: true, konseli_dilepas: n });
 });
+// Memasang kembali status Konselor PAN-JALU yang pernah dicabut
+r.post('/admin/panjalu/:id/restore', admin, (req, res) => {
+  const p = appOr404(req.params.id, 'dicabut');
+  const u = get('SELECT * FROM users WHERE id = ?', p.user_id);
+  if (!u || ['menunggu_verifikasi', 'ditolak'].includes(u.status)) fail(409, 'Akun konselor belum terverifikasi atau ditolak.');
+  const kapasitas = kapasitasOf(req.body?.kapasitas, p.kapasitas);
+  tx(() => {
+    update('panjalu_counselors', p.id, { status: 'aktif', kapasitas, ditinjau_oleh: req.user.id, ditinjau_pada: nowIso(), catatan: str(req.body?.catatan, 500) || null });
+    if (u.status !== 'aktif') update('users', u.id, { status: 'aktif', aktif: 1 });
+  });
+  inform(u, 'Status Konselor PAN-JALU Anda dipasang kembali', 'Mahasiswa dari kampus mana pun kembali dapat memilih Anda sebagai konselor pendamping.');
+  audit({ actor: req.user, aksi: 'konselor_panjalu_dipasang_kembali', entitas: 'panjalu_counselors', entitas_id: p.id, alasan: `kapasitas ${kapasitas}`, ip: req.ip });
+  res.json({ ok: true });
+});
+// Perbaikan sekali jalan: akun konselor independen yang dulu ikut dinonaktifkan saat statusnya dicabut diaktifkan kembali
+if (!getConfig('pj_revoke_login_fix', false)) {
+  const n = run(`UPDATE users SET status = 'aktif', aktif = 1 WHERE status = 'nonaktif' AND id IN (SELECT user_id FROM panjalu_counselors WHERE status = 'dicabut' AND independen = 1)`).changes;
+  setConfig('pj_revoke_login_fix', { pada: nowIso(), akun: n });
+  if (n) console.log(`[PAN-JALU] ${n} akun konselor independen yang statusnya dicabut diaktifkan kembali agar tetap dapat masuk.`);
+}
+
 r.patch('/admin/panjalu/:id', admin, (req, res) => {
   const p = appOr404(req.params.id);
   const kapasitas = kapasitasOf(req.body?.kapasitas, p.kapasitas);

@@ -849,9 +849,10 @@ async function adminPanjalu() {
       ${c.status === 'aktif' ? `<dt>Konseli PAN-JALU</dt><dd><b>${c.konseli}</b> / kapasitas ${c.kapasitas}</dd>` : ''}
       ${c.peninjau ? `<dt>Ditinjau</dt><dd>${esc(c.peninjau)} · ${c.ditinjau_pada ? fmtDT(c.ditinjau_pada) : ''}</dd>` : ''}${c.catatan ? `<dt>Catatan</dt><dd>${esc(c.catatan)}</dd>` : ''}</dl>
     <div class="row wrap end">${c.status === 'menunggu' ? `<button class="btn primary sm" data-act="pjAdm" data-id="${c.id}" data-k="approve" data-cap="${c.kapasitas}">Setujui</button><button class="btn ghost sm" data-act="pjAdm" data-id="${c.id}" data-k="reject">Tolak</button>` : ''}
-      ${c.status === 'aktif' ? `<button class="btn ghost sm" data-act="pjAdm" data-id="${c.id}" data-k="cap" data-cap="${c.kapasitas}">Ubah kapasitas</button><button class="btn ghost sm" data-act="pjAdm" data-id="${c.id}" data-k="revoke">Cabut status</button>` : ''}</div></section>`;
+      ${c.status === 'aktif' ? `<button class="btn ghost sm" data-act="pjAdm" data-id="${c.id}" data-k="cap" data-cap="${c.kapasitas}">Ubah kapasitas</button><button class="btn ghost sm" data-act="pjAdm" data-id="${c.id}" data-k="revoke">Cabut status</button>` : ''}
+      ${c.status === 'dicabut' ? `<button class="btn primary sm" data-act="pjAdm" data-id="${c.id}" data-k="restore" data-cap="${c.kapasitas}">Pasang kembali</button>` : ''}</div></section>`;
   return `<h1>Konselor PAN-JALU</h1>
-  <p class="muted">Konselor PAN-JALU melayani mahasiswa lintas kampus — terutama mahasiswa yang kampusnya belum memiliki konselor. Mahasiswa memilih sendiri Konselor PAN-JALU-nya dengan persetujuan akses data, dan dapat menggantinya kapan saja. Admin menyetujui, mengatur kapasitas konseli, dan mencabut status. Admin tidak melihat identitas konseli.</p>
+  <p class="muted">Konselor PAN-JALU melayani mahasiswa lintas kampus — terutama mahasiswa yang kampusnya belum memiliki konselor. Mahasiswa memilih sendiri Konselor PAN-JALU-nya dengan persetujuan akses data, dan dapat menggantinya kapan saja. Admin menyetujui, mengatur kapasitas konseli, mencabut, dan memasang kembali status. Pencabutan tidak memengaruhi login konselor. Admin tidak melihat identitas konseli.</p>
   <div class="kpis"><div class="kpi ${d.jumlah.menunggu ? 'warn' : ''}"><span>Pengajuan menunggu</span><b>${d.jumlah.menunggu || 0}</b></div><div class="kpi ok"><span>Konselor PAN-JALU aktif</span><b>${d.jumlah.aktif || 0}</b></div>
     <div class="kpi"><span>Konseli PAN-JALU</span><b>${r.konseli_panjalu}</b></div><div class="kpi ${r.tanpa_layanan ? 'warn' : ''}"><span>Mahasiswa tanpa konselor di kampus tanpa konselor</span><b>${r.tanpa_layanan}</b><small>${r.kampus_tanpa_konselor} kampus</small></div>
     <div class="kpi ${r.krisis_terbuka ? 'crit' : ''}"><span>Kasus darurat terbuka (ranah PAN-JALU)</span><b>${r.krisis_terbuka}</b></div></div>
@@ -861,18 +862,19 @@ async function adminPanjalu() {
 actions.pjFilter = (el) => { pjFilter = el.dataset.k; rerender(); };
 actions.pjAdm = (el) => {
   const { id, k, cap } = el.dataset;
-  const T = { approve: ['Setujui Konselor PAN-JALU', 'Setujui', 'primary'], reject: ['Tolak pengajuan Konselor PAN-JALU', 'Tolak', 'crit'], revoke: ['Cabut status Konselor PAN-JALU', 'Cabut status', 'crit'], cap: ['Ubah kapasitas konseli', 'Simpan', 'primary'] }[k];
+  const T = { approve: ['Setujui Konselor PAN-JALU', 'Setujui', 'primary'], reject: ['Tolak pengajuan Konselor PAN-JALU', 'Tolak', 'crit'], revoke: ['Cabut status Konselor PAN-JALU', 'Cabut status', 'crit'], restore: ['Pasang kembali status Konselor PAN-JALU', 'Pasang kembali', 'primary'], cap: ['Ubah kapasitas konseli', 'Simpan', 'primary'] }[k];
   openModal(`<h3>${T[0]}</h3><form data-form="pjAdm" data-id="${id}" data-k="${k}" class="stack">
-    ${['approve', 'cap'].includes(k) ? `<label>Kapasitas konseli PAN-JALU<input name="kapasitas" type="number" min="1" max="500" value="${esc(cap || '50')}" required></label>` : ''}
-    ${k === 'revoke' ? '<p class="small">Seluruh konseli PAN-JALU konselor ini akan diberi tahu dan diminta memilih konselor baru; akses konselor ke data mereka berakhir. Konselor independen juga dinonaktifkan akunnya.</p>' : ''}
+    ${['approve', 'cap', 'restore'].includes(k) ? `<label>Kapasitas konseli PAN-JALU<input name="kapasitas" type="number" min="1" max="500" value="${esc(cap || '50')}" required></label>` : ''}
+    ${k === 'revoke' ? '<p class="small">Seluruh konseli PAN-JALU konselor ini akan diberi tahu dan diminta memilih konselor baru; akses konselor ke data mereka berakhir. Akun konselor <b>tetap aktif</b>: konselor tetap dapat masuk dan memperbarui informasi akunnya. Status dapat dipasang kembali kapan saja.</p>' : ''}
     ${['reject', 'revoke'].includes(k) ? '<label>Alasan (dikirim ke konselor)<textarea name="catatan" rows="3" required minlength="5" maxlength="500"></textarea></label>' : ''}
-    ${k === 'approve' ? '<label>Catatan (opsional)<input name="catatan" maxlength="500"></label>' : ''}
+    ${k === 'restore' ? '<p class="small">Konselor kembali dapat dipilih mahasiswa dari kampus mana pun. Konseli lama yang sudah dilepas tidak otomatis kembali; mereka dapat memilih konselor ini lagi.</p>' : ''}
+    ${['approve', 'restore'].includes(k) ? '<label>Catatan (opsional)<input name="catatan" maxlength="500"></label>' : ''}
     <div class="row end"><button class="btn ${T[2]}" type="submit">${T[1]}</button></div></form>`);
 };
 forms.pjAdm = async (d, f) => {
   const { id, k } = f.dataset; const body = { ...d, ...(d.kapasitas ? { kapasitas: Number(d.kapasitas) } : {}) };
   const r = await (k === 'cap' ? api(`/admin/panjalu/${id}`, { method: 'PATCH', body }) : api(`/admin/panjalu/${id}/${k}`, { method: 'POST', body }));
-  closeModal(); toast({ approve: 'Konselor PAN-JALU disetujui.', reject: 'Pengajuan ditolak.', revoke: `Status dicabut; ${r.konseli_dilepas ?? 0} konseli diberi tahu.`, cap: 'Kapasitas diperbarui.' }[k]); rerender();
+  closeModal(); toast({ approve: 'Konselor PAN-JALU disetujui.', reject: 'Pengajuan ditolak.', revoke: `Status dicabut; ${r.konseli_dilepas ?? 0} konseli diberi tahu. Akun konselor tetap aktif.`, restore: 'Status Konselor PAN-JALU dipasang kembali.', cap: 'Kapasitas diperbarui.' }[k]); rerender();
 };
 
 let coordTab = 'akun'; let claimFilter = 'menunggu';

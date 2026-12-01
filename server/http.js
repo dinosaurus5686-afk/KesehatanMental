@@ -25,9 +25,11 @@ const requireRole = (...roles) => (req, _res, next) => (roles.includes(req.user.
 
 // Rate limiter in-memory (pada produksi multi-instans: Redis).
 function rateLimit({ windowMs, max, key = (req) => req.ip, message = 'Terlalu banyak permintaan. Coba lagi beberapa saat lagi.' }) {
-  const hits = new Map();
+  const hits = new Map(); let sweep = 0;
   return (req, _res, next) => {
     const k = key(req); const now = Date.now();
+    // bersihkan kunci lama berkala agar memori tidak terus bertambah
+    if (now - sweep > windowMs) { sweep = now; for (const [kk, v] of hits) if (!v.length || now - v[v.length - 1] >= windowMs) hits.delete(kk); }
     const arr = (hits.get(k) || []).filter((t) => now - t < windowMs);
     if (arr.length >= max) return next(new HttpError(429, message, 'RATE_LIMITED'));
     arr.push(now); hits.set(k, arr); next();

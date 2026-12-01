@@ -60,7 +60,11 @@ const STATUS_MSG = {
   nonaktif: ['Akun dinonaktifkan. Hubungi Unit Layanan Konseling.', 'INACTIVE'],
 };
 
-r.post('/auth/login', rateLimit({ windowMs: 60000, max: Number(process.env.MC_LOGIN_RATE || 10), message: 'Terlalu banyak percobaan masuk. Tunggu 1 menit.' }), (req, res) => {
+// Pengguna satu Wi-Fi kampus berbagi satu alamat IP publik. Karena itu batas percobaan dihitung per akun/email
+// (melindungi dari tebak kata sandi), sedangkan batas per IP dibuat longgar agar satu kelas bisa masuk bersamaan.
+const idKey = (prefix, field) => (req) => `${prefix}:${req.ip}:${String(req.body?.[field] || '').trim().toLowerCase()}`;
+const ipLimit = (windowMs, max) => rateLimit({ windowMs, max: Number(process.env.MC_IP_RATE_MULT || 1) * max, key: (req) => 'ip:' + req.path + ':' + req.ip, message: 'Server sedang menerima banyak permintaan dari jaringan Anda. Tunggu sebentar lalu coba lagi.' });
+r.post('/auth/login', ipLimit(60000, 600), rateLimit({ windowMs: 60000, max: Number(process.env.MC_LOGIN_RATE || 10), key: idKey('login', 'identifier'), message: 'Terlalu banyak percobaan masuk untuk akun ini. Tunggu 1 menit.' }), (req, res) => {
   const id = str(req.body?.identifier, 120); const pw = String(req.body?.password || '');
   const user = get('SELECT * FROM users WHERE nim_nip = ? OR email = ?', id, id.toLowerCase());
   if (!user || !verifyPassword(pw, user.password_hash)) { audit({ aksi: 'login_gagal', entitas: 'users', entitas_id: user?.id, ip: req.ip }); fail(401, 'Email/NIM/NIP atau kata sandi salah.'); }
@@ -143,7 +147,7 @@ const counselorRow = (id, b) => ({
   jenis_layanan_aktif: JSON.stringify(['Konseling Individu', 'Konseling Daring']),
 });
 
-const registerLimiter = rateLimit({ windowMs: 3600000, max: 10, message: 'Terlalu banyak pendaftaran dari jaringan ini. Coba lagi nanti.' });
+const registerLimiter = [ipLimit(3600000, 1000), rateLimit({ windowMs: 3600000, max: 10, key: idKey('reg', 'email'), message: 'Terlalu banyak percobaan pendaftaran dengan email ini. Coba lagi nanti.' })];
 r.post('/auth/register', registerLimiter, async (req, res) => {
   const b = req.body || {};
   const role = ['mahasiswa', 'konselor', 'koordinator'].includes(b.role) ? b.role : fail(400, 'Pilih jenis akun: mahasiswa, konselor, atau koordinator layanan BK.');
@@ -247,13 +251,13 @@ r.post('/auth/resend', resendLimiter, async (req, res) => {
   res.json({ ok: true, mail_mode: mailMode() });
 });
 
-r.post('/auth/forgot', rateLimit({ windowMs: 600000, max: 5, message: 'Terlalu banyak permintaan. Coba lagi 10 menit lagi.' }), async (req, res) => {
+r.post('/auth/forgot', ipLimit(600000, 500), rateLimit({ windowMs: 600000, max: 5, key: idKey('forgot', 'email'), message: 'Terlalu banyak permintaan untuk email ini. Coba lagi 10 menit lagi.' }), async (req, res) => {
   const user = get("SELECT * FROM users WHERE email = ? AND email_verified_at IS NOT NULL AND status IN ('aktif','menunggu_persetujuan')", str(req.body?.email, 120).toLowerCase());
   if (user) await sendToken(user, 'reset');
   res.json({ ok: true, mail_mode: mailMode() }); // selalu sama agar tidak membocorkan email terdaftar
 });
 
-r.post('/auth/reset', rateLimit({ windowMs: 600000, max: 10 }), (req, res) => {
+r.post('/auth/reset', ipLimit(600000, 500), rateLimit({ windowMs: 600000, max: 10, key: idKey('reset', 'token') }), (req, res) => {
   const t = get("SELECT * FROM email_tokens WHERE tautan_hash = ? AND tujuan = 'reset'", sha256(str(req.body?.token, 200)));
   if (!t || t.used_at || t.expires_at < nowIso()) fail(400, 'Tautan sudah tidak berlaku. Minta tautan baru dari halaman "Lupa kata sandi".');
   const pw = String(req.body?.password || ''); const err = strongPassword(pw); if (err) fail(400, err);
@@ -268,7 +272,7 @@ r.post('/auth/reset', rateLimit({ windowMs: 600000, max: 10 }), (req, res) => {
 // ---------- Masuk / daftar dengan Google ----------
 // Akun Google sudah terverifikasi oleh Google, jadi tidak perlu verifikasi email. Akun baru (mahasiswa/konselor)
 // dibuat dengan profil belum lengkap; kampus, NIM/NIP, dan data lain diisi di halaman Lengkapi profil setelah masuk.
-const googleLimiter = rateLimit({ windowMs: 600000, max: 30, message: 'Terlalu banyak percobaan. Coba lagi beberapa menit lagi.' });
+const googleLimiter = ipLimit(600000, 2000);
 r.post('/auth/google', googleLimiter, async (req, res) => {
   if (!google.clientId()) fail(503, 'Masuk dengan Google belum diaktifkan di server ini.');
   const g = await google.verifyIdToken(str(req.body?.credential, 5000)).catch((e) => fail(401, e.message || 'Token Google tidak valid.'));
@@ -308,11 +312,11 @@ const inviteOf = (token) => {
   if (!t || !u || t.used_at || t.expires_at < nowIso() || u.status !== 'menunggu_verifikasi') fail(400, 'Tautan aktivasi sudah tidak berlaku. Minta konselor Anda mengirim ulang undangan, atau daftar sendiri dengan NIM & email yang sama.');
   return { t, u };
 };
-r.get('/auth/activate/:token', rateLimit({ windowMs: 600000, max: 30 }), (req, res) => {
+r.get('/auth/activate/:token', ipLimit(600000, 1000), (req, res) => {
   const { u } = inviteOf(req.params.token);
   res.json({ nama: u.nama, nim: u.nim_nip, email: u.email, kampus: campus.universityName(u.university_id), konselor: get('SELECT nama FROM users WHERE id = ?', u.counselor_id)?.nama || '-', versi_kebijakan: getConfig('versi_kebijakan', 'v1') });
 });
-r.post('/auth/activate', rateLimit({ windowMs: 600000, max: 10 }), (req, res) => {
+r.post('/auth/activate', ipLimit(600000, 1000), rateLimit({ windowMs: 600000, max: 10, key: idKey('act', 'token') }), (req, res) => {
   const { t, u } = inviteOf(req.body?.token);
   const pw = String(req.body?.password || ''); const err = strongPassword(pw); if (err) fail(400, err);
   if (!req.body?.persetujuan) fail(400, 'Centang persetujuan kebijakan privasi untuk melanjutkan.');
@@ -337,7 +341,7 @@ r.get('/public/config', (_req, res) => {
   });
 });
 
-r.get('/public/universities', rateLimit({ windowMs: 60000, max: 120 }), (req, res) => res.json(campus.searchUniversities(str(req.query.q, 80))));
+r.get('/public/universities', ipLimit(60000, 3000), (req, res) => res.json(campus.searchUniversities(str(req.query.q, 80))));
 r.get('/public/universities/:id', (req, res) => {
   const u = get('SELECT * FROM universities WHERE id = ?', str(req.params.id, 12));
   if (!u) fail(404, 'Perguruan tinggi tidak ditemukan.');
