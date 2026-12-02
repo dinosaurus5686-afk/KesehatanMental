@@ -1,6 +1,6 @@
 // Halaman publik PAN-JALU: web Home (isi dikelola admin), masuk, daftar, verifikasi email, lupa & reset kata sandi.
 import { state, api, esc, actions, forms, changeHandlers, inputHandlers, toast, ApiError, setUser, openModal, closeModal } from './core.js';
-import { afterLogin, HOME } from './app.js';
+import { afterLogin, HOME, rerender } from './app.js';
 import { counselorPick } from './student.js';
 
 const PENDING = 'pj_pending_email';
@@ -252,14 +252,15 @@ changeHandlers.pjIndep = (el) => {
 };
 function renderCampus(prodiId = '') {
   const box = document.getElementById('rg_campus'); if (!box || !UNI) return;
+  const noK = !!box.closest('form')?.dataset.nok; // profil: pilihan konselor diatur di kartu terpisah
   const fak = UNI.fakultas.map((f) => ({ ...f, prodi: UNI.prodi.filter((p) => p.fakultas_kode === f.kode) }));
   box.innerHTML = `<div class="form-grid inner"><label class="full">Program studi<select id="rg_prodi" name="prodi_id" data-change="prodiPick"><option value="">${UNI.prodi.length ? 'Pilih program studi' : 'Daftar prodi kampus ini belum tersedia'}</option>
       ${fak.map((f) => `<optgroup label="${esc(f.nama)}">${f.prodi.map((p) => `<option value="${p.id}" ${p.id === prodiId ? 'selected' : ''}>${esc(p.nama)} (${esc(p.jenjang)})</option>`).join('')}</optgroup>`).join('')}
       <option value="__baru" ${prodiId === '__baru' ? 'selected' : ''}>Prodi saya belum ada di daftar…</option></select></label>
     ${prodiId === '__baru' || !UNI.prodi.length ? `<label>Nama program studi<input name="pb_nama" required minlength="3" placeholder="Pendidikan Matematika"></label><label>Fakultas<input name="pb_fak" placeholder="Fakultas Keguruan dan Ilmu Pendidikan"></label>
       <label>Jenjang<select name="pb_jenjang">${['S1', 'D3', 'D4', 'S2', 'S3', 'Profesi'].map((j) => `<option>${j}</option>`).join('')}</select></label><p class="small muted full">${UNI.baru ? 'Nama prodi dicatat apa adanya untuk laporan; dapat dirapikan bila kampusmu kelak bergabung dengan PAN-JALU.' : 'Koordinator Layanan BK kampusmu akan merapikan nama prodi ini.'}</p>` : ''}</div>
-    <fieldset class="full"><legend>Konselor pendamping (opsional — boleh dipilih nanti)</legend>
-      ${UNI.konselor.length ? `<p class="small muted">Kamu boleh <b>tidak memilih sekarang</b>; saat pertama masuk kamu akan diajak memilih konselor kampus atau Konselor PAN-JALU. Konselor yang kamu pilih dapat melihat hasil asesmenmu untuk mendampingimu. Konselor dengan konteks kerja sesuai prodimu ditandai <span class="ok-text">Sesuai prodimu</span>.</p><div class="pick-list">${UNI.konselor.map((c) => counselorPick(c, false)).join('')}</div>` : '<p class="small muted">Kampus ini belum memiliki konselor aktif di PAN-JALU. Setelah masuk, kamu dapat memilih <b>Konselor PAN-JALU</b> — konselor PAN-JALU yang melayani mahasiswa dari kampus mana pun.</p>'}</fieldset>`;
+    ${noK ? '' : `<fieldset class="full"><legend>Konselor pendamping (opsional — boleh dipilih nanti)</legend>
+      ${UNI.konselor.length ? `<p class="small muted">Kamu boleh <b>tidak memilih sekarang</b>; saat pertama masuk kamu akan diajak memilih konselor kampus atau Konselor PAN-JALU. Konselor yang kamu pilih dapat melihat hasil asesmenmu untuk mendampingimu. Konselor dengan konteks kerja sesuai prodimu ditandai <span class="ok-text">Sesuai prodimu</span>.</p><div class="pick-list">${UNI.konselor.map((c) => counselorPick(c, false)).join('')}</div>` : '<p class="small muted">Kampus ini belum memiliki konselor aktif di PAN-JALU. Setelah masuk, kamu dapat memilih <b>Konselor PAN-JALU</b> — konselor PAN-JALU yang melayani mahasiswa dari kampus mana pun.</p>'}</fieldset>`}`;
 }
 changeHandlers.prodiPick = async (el) => {
   if (el.value && el.value !== '__baru') { const d = await api(`/public/universities/${UNI.id}?prodi=${el.value}`); UNI.konselor = d.konselor; }
@@ -393,10 +394,46 @@ forms.completeProfile = async (d, f) => {
   for (const k of Object.keys(body)) if (/^(k_|pb_|kb_)/.test(k)) delete body[k];
   delete body.password2;
   const r = await api('/users/me/complete', { method: 'POST', body });
-  if (r.status === 'aktif') { setUser(r.user); await afterLogin(); toast('Profil tersimpan. Selamat datang di PAN-JALU!'); location.hash = HOME[r.user.role]; return; }
-  state.token = null; setUser(null);
+  setUser(r.user); await afterLogin();
+  if (r.status === 'aktif') { toast('Profil tersimpan. Selamat datang di PAN-JALU!'); location.hash = HOME[r.user.role]; return; }
+  toast('Profil tersimpan. Pendaftaran Anda menunggu persetujuan.', 'info'); location.hash = '#/status-akun';
+};
+
+// ================= Status akun (menunggu persetujuan / ditolak) =================
+// Akun yang sudah mendaftar tetap dapat masuk: memperbarui datanya sambil menunggu, atau memperbaiki lalu mengajukan ulang.
+async function accountStatusView() {
   const h = homeCache || await home();
-  document.getElementById('app').innerHTML = authShell(h, 'Profil tersimpan', '', `<div class="notice info">${esc(r.pesan)}</div><a class="btn ghost block" href="#/">Kembali ke Home</a>`);
+  const u = state.user;
+  if (!u) { location.hash = '#/masuk'; return ''; }
+  if (u.status === 'aktif') { location.hash = HOME[u.role]; return ''; }
+  const peran = { konselor: 'konselor', koordinator: 'Koordinator Layanan BK' }[u.role] || u.role;
+  const tolak = u.status === 'ditolak';
+  UNI = null;
+  return authShell(h, tolak ? 'Pendaftaran belum disetujui' : 'Menunggu persetujuan', `Halo <b>${esc(u.nama)}</b>. Akun ${esc(peran)} Anda sudah terdaftar dan dapat masuk kapan saja.`, `
+    ${tolak ? `<div class="notice warn"><b>Alasan:</b> ${esc(u.alasan_penolakan || '—')}<br>Perbaiki data Anda di bawah ini, lalu klik <b>Ajukan ulang</b>.</div>`
+      : `<div class="notice info">Pendaftaran Anda sedang ditinjau ${u.role === 'koordinator' ? '<b>admin PAN-JALU</b>' : '<b>Koordinator Layanan BK kampus</b> (atau admin bila kampus belum memiliki koordinator)'}. Sambil menunggu, Anda dapat memperbarui data di bawah ini. Kami akan mengabari lewat email dan notifikasi.</div>`}
+    <form data-form="pendingSave" data-role="${u.role}" data-nok="1" class="form-grid">
+      <label class="full">Nama lengkap & gelar<input name="nama" required value="${esc(u.nama)}"></label>
+      <label>NIP / NIDN / No. pegawai<input name="nim_nip" required value="${esc(u.nim_nip)}"></label>
+      <label>Nomor telepon/WhatsApp<input name="telepon" value="${esc(u.telepon || '')}"></label>
+      <div class="full uni-field"><label>Perguruan tinggi<input id="rg_uni_q" type="search" data-input="uniSearch" placeholder="${esc(u.universitas?.nama || 'Ketik nama kampus…')}" autocomplete="off"></label>
+        <input type="hidden" name="university_id" id="rg_uni"><div id="uniResults" class="uni-results" role="listbox"></div><div id="uniPicked">${u.universitas ? `<div class="uni-chosen"><b>${esc(u.universitas.nama)}</b> <small class="muted">kampus saat ini — ketik di atas untuk menggantinya</small></div>` : ''}</div></div>
+      ${u.role === 'konselor' ? `<label>Profesi / lisensi<input name="profesi" value="${esc(u.konselor?.profesi || '')}" placeholder="Psikolog Klinis (SIPP) / Guru BK"></label><label>Spesialisasi<input name="spesialisasi" value="${esc(u.konselor?.spesialisasi || '')}"></label>`
+        : `<label>Jabatan<input name="jabatan" value="${esc(u.koordinator?.jabatan || '')}"></label><label>Unit kerja<input name="unit" value="${esc(u.koordinator?.unit || '')}"></label>`}
+      <div class="full row wrap end"><button class="btn" type="submit">Simpan perubahan</button>${tolak ? '<button class="btn primary" type="button" data-act="reapply">Ajukan ulang</button>' : ''}</div>
+    </form>
+    <p class="center small"><button class="link" data-act="logout">Keluar</button></p>`);
+}
+forms.pendingSave = async (d) => {
+  const body = { nama: d.nama, nim_nip: d.nim_nip, telepon: d.telepon, ...(d.university_id ? { university_id: d.university_id } : {}), ...('profesi' in d ? { profesi: d.profesi, spesialisasi: d.spesialisasi } : { jabatan: d.jabatan, unit: d.unit }) };
+  const u = await api('/users/me', { method: 'PATCH', body });
+  setUser(u); toast(u.status === 'aktif' ? 'Data tersimpan. Akun Anda kini aktif!' : 'Data tersimpan.');
+  location.hash = u.status === 'aktif' ? HOME[u.role] : '#/status-akun'; if (u.status !== 'aktif') rerender();
+};
+actions.reapply = async () => {
+  const r = await api('/users/me/reapply', { method: 'POST', body: {} });
+  setUser(r.user); toast(r.status === 'aktif' ? 'Akun Anda kini aktif!' : 'Pengajuan ulang terkirim. Menunggu persetujuan.');
+  if (r.status === 'aktif') location.hash = HOME[r.user.role]; else rerender();
 };
 
 void changeHandlers; void ApiError;
@@ -407,6 +444,7 @@ export const publicViews = {
   'daftar/:role': { title: 'Daftar', render: (p) => registerView({ role: ['mahasiswa', 'konselor', 'koordinator'].includes(p.role) ? p.role : undefined }), guestOnly: true, after: mountGoogle },
   verifikasi: { title: 'Verifikasi email', render: verifyView, guestOnly: true },
   'lengkapi-profil': { title: 'Lengkapi profil', render: completeView },
+  'status-akun': { title: 'Status akun', render: accountStatusView },
   terverifikasi: { title: 'Email terverifikasi', render: verifiedView },
   'terverifikasi/:role': { title: 'Email terverifikasi', render: verifiedView },
   'verifikasi-gagal': { title: 'Verifikasi gagal', render: verifyFailView },

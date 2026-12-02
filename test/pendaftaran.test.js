@@ -112,7 +112,8 @@ test('Google konselor: kampus terdaftar → menunggu koordinator; kampus belum t
   const r1 = await (await post('/auth/google', { credential: gToken({ sub: 'g-k1', email: 'k1@gmail.com', name: 'Konselor Satu' }), role: 'konselor' })).json();
   const c1 = await (await post('/users/me/complete', { nim_nip: 'NIPG0001', university_id: '071072', spesialisasi: 'Karier', persetujuan: true }, r1.access_token)).json();
   assert.equal(c1.status, 'menunggu_persetujuan');
-  assert.equal((await post('/auth/google', { credential: gToken({ sub: 'g-k1', email: 'k1@gmail.com' }) })).status, 403);
+  const again = await (await post('/auth/google', { credential: gToken({ sub: 'g-k1', email: 'k1@gmail.com' }) })).json();
+  assert.equal(again.user.status, 'menunggu_persetujuan'); // tetap bisa masuk, akses terbatas pada profil
   const r2 = await (await post('/auth/google', { credential: gToken({ sub: 'g-k2', email: 'k2@gmail.com', name: 'Konselor Dua' }), role: 'konselor' })).json();
   const c2 = await (await post('/users/me/complete', { nim_nip: 'NIPG0002', university_id: '024139', spesialisasi: 'Karier', persetujuan: true }, r2.access_token)).json();
   assert.equal(c2.status, 'aktif');

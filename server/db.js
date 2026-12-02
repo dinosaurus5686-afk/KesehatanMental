@@ -171,6 +171,9 @@ CREATE INDEX IF NOT EXISTS ix_views_user ON content_views(user_id, waktu);
   add('users', 'google_sub', 'TEXT');
   add('users', 'profil_lengkap', 'INTEGER NOT NULL DEFAULT 1');
   add('users', 'sandi_diatur', 'INTEGER NOT NULL DEFAULT 1');
+  // Pengelolaan akun oleh admin: blokir (tidak bisa masuk/daftar ulang) & hapus (data identitas dianonimkan, email/NIM dapat dipakai daftar ulang)
+  add('users', 'diblokir', 'INTEGER NOT NULL DEFAULT 0');
+  add('users', 'dihapus_pada', 'TEXT');
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS ux_users_google ON users(google_sub) WHERE google_sub IS NOT NULL');
   db.exec('CREATE INDEX IF NOT EXISTS ix_views_content ON content_views(content_id, waktu)');
   db.exec('CREATE INDEX IF NOT EXISTS ix_users_univ ON users(university_id, role); CREATE INDEX IF NOT EXISTS ix_prodi_univ ON prodi(university_id); CREATE INDEX IF NOT EXISTS ix_sc_c ON student_counselors(counselor_id)');

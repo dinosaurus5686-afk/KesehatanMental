@@ -66,6 +66,7 @@ app.use('/api', authenticate, require('./routes/coord'));
 app.use('/api', authenticate, require('./routes/klaim'));
 app.use('/api', authenticate, require('./routes/panjalu'));
 app.use('/api', authenticate, require('./routes/import'));
+app.use('/api', authenticate, require('./routes/akun'));
 app.use('/api', authenticate, require('./routes/psikometri'));
 app.use('/api', authenticate, require('./routes/monitoring'));
 app.use('/api', (_req, res) => res.status(404).json({ error: 'Endpoint tidak ditemukan.' }));
@@ -77,8 +78,9 @@ const server = http.createServer(app);
 const io = new Server(server, { serveClient: true });
 io.use((socket, next) => {
   const p = verifyJwt(socket.handshake.auth?.token);
-  const u = p && get('SELECT id, role, token_version, aktif FROM users WHERE id = ?', p.sub);
-  if (!u || !u.aktif || u.token_version !== p.tv) return next(new Error('unauthenticated'));
+  const u = p && get('SELECT id, role, token_version, aktif, status, diblokir FROM users WHERE id = ?', p.sub);
+  const boleh = u && !u.diblokir && (u.status === 'aktif' ? !!u.aktif : ['menunggu_persetujuan', 'ditolak'].includes(u.status));
+  if (!boleh || u.token_version !== p.tv) return next(new Error('unauthenticated'));
   socket.data.user = u; next();
 });
 io.on('connection', (socket) => {

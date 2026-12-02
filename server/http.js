@@ -10,12 +10,16 @@ function authenticate(req, _res, next) {
   const payload = h.startsWith('Bearer ') ? verifyJwt(h.slice(7)) : null;
   if (!payload) return next(new HttpError(401, 'Sesi tidak valid atau sudah berakhir. Silakan masuk kembali.', 'UNAUTHENTICATED'));
   const user = get('SELECT * FROM users WHERE id = ?', payload.sub);
-  if (!user || !user.aktif || user.token_version !== payload.tv) return next(new HttpError(401, 'Sesi telah dicabut. Silakan masuk kembali.', 'UNAUTHENTICATED'));
+  // Akun yang sudah mendaftar tetap dapat masuk selama menunggu persetujuan atau setelah ditolak (akses terbatas pada
+  // profilnya sendiri). Akun yang dinonaktifkan/diblokir admin tidak dapat masuk.
+  const bolehMasuk = user && !user.diblokir && (user.status === 'aktif' ? !!user.aktif : ['menunggu_persetujuan', 'ditolak'].includes(user.status));
+  if (!bolehMasuk || user.token_version !== payload.tv) return next(new HttpError(401, 'Sesi telah dicabut. Silakan masuk kembali.', 'UNAUTHENTICATED'));
   // Konselor yang klaim rangkap Koordinator Layanan BK-nya disetujui admin dapat bertindak sebagai koordinator
   // dengan header "X-Peran: koordinator" (dipilih lewat pengalih mode di aplikasi). Status klaim diperiksa ulang setiap permintaan.
   if (req.headers['x-peran'] === 'koordinator' && user.role === 'konselor' && get("SELECT 1 AS x FROM coordinator_claims WHERE user_id = ? AND status = 'disetujui'", user.id)) {
     req.user = { ...user, role: 'koordinator', peran_asli: 'konselor', rangkap: true };
   } else req.user = user;
+  if (user.status !== 'aktif' && !/^\/api\/(users\/me|campus|reference|notifications|public\/)/.test(req.originalUrl)) return next(new HttpError(403, 'Akun Anda masih menunggu persetujuan. Anda dapat memperbarui profil sambil menunggu.', 'ACCOUNT_PENDING'));
   // Akun Google yang profilnya belum lengkap hanya dapat memakai rute profil sampai profil dilengkapi
   if (user.profil_lengkap === 0 && !/^\/api\/(users\/me|campus|reference|notifications|public\/)/.test(req.originalUrl)) return next(new HttpError(403, 'Lengkapi profil Anda terlebih dahulu.', 'PROFILE_INCOMPLETE'));
   next();

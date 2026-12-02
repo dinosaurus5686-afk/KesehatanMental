@@ -101,6 +101,8 @@ async function render() {
   const hash = location.hash || '#/';
   // Akun Google yang profilnya belum lengkap diarahkan ke halaman Lengkapi profil
   if (state.user && state.user.profil_lengkap === false && hash !== '#/lengkapi-profil') { location.hash = '#/lengkapi-profil'; return; }
+  // Akun yang menunggu persetujuan atau ditolak: tetap masuk, diarahkan ke halaman Status akun (perbarui data / ajukan ulang)
+  else if (state.user && state.user.profil_lengkap !== false && state.user.status && state.user.status !== 'aktif' && hash !== '#/status-akun') { location.hash = '#/status-akun'; return; }
   // Halaman publik: Home, masuk, daftar, verifikasi, lupa/reset sandi
   const pm = match(publicViews, hash);
   if (pm) {

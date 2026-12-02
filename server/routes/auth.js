@@ -36,11 +36,12 @@ function publicUser(u) {
     tanggal_lahir: u.tanggal_lahir, alamat: dec(u.alamat), telepon: dec(u.telepon), identitas_disamarkan: !!u.identitas_disamarkan, peer: u.role === 'mahasiswa' && !!activePeer(u.id),
     prodi: p ? { id: p.id, nama: p.nama_prodi, fakultas: p.fakultas, fakultas_kode: p.fakultas_kode, jenjang: p.jenjang } : null,
     universitas: campus.universityView(uni),
-    konselor: c ? { spesialisasi: c.spesialisasi, status_jaga: !!c.status_jaga, lingkup_fakultas: JSON.parse(c.lingkup_fakultas), lingkup_prodi: JSON.parse(c.lingkup_prodi || '[]'), layanan_terbuka: !!c.layanan_terbuka } : null,
+    konselor: c ? { profesi: c.gelar || null, spesialisasi: c.spesialisasi, status_jaga: !!c.status_jaga, lingkup_fakultas: JSON.parse(c.lingkup_fakultas), lingkup_prodi: JSON.parse(c.lingkup_prodi || '[]'), layanan_terbuka: !!c.layanan_terbuka } : null,
     koordinator: k ? { jabatan: k.jabatan, unit: k.unit } : null,
     konselor_panjalu: u.role === 'konselor' ? (get('SELECT status, catatan, independen, kapasitas, ditinjau_pada FROM panjalu_counselors WHERE user_id = ?', u.id) || null) : null,
     // Mahasiswa yang belum memilih konselor (kampus maupun PAN-JALU) diminta memilih saat masuk
     perlu_pilih_konselor: u.role === 'mahasiswa' && !u.pilih_konselor_pada && !get('SELECT 1 AS x FROM student_counselors WHERE student_id = ?', u.id),
+    status: u.status, alasan_penolakan: u.status === 'ditolak' ? u.alasan_penolakan : null,
     profil_lengkap: u.profil_lengkap !== 0, akun_google: !!u.google_sub, sandi_diatur: u.sandi_diatur !== 0,
     rangkap_koordinator: u.role === 'konselor' ? (get("SELECT status, catatan, created_at, ditinjau_pada FROM coordinator_claims WHERE user_id = ? ORDER BY created_at DESC LIMIT 1", u.id) || null) : null,
   };
@@ -58,6 +59,7 @@ const STATUS_MSG = {
   menunggu_persetujuan: ['Email sudah terverifikasi. Akun Anda sedang menunggu persetujuan; kami akan mengabari lewat email.', 'PENDING_APPROVAL'],
   ditolak: ['Pendaftaran Anda belum disetujui. Periksa email Anda untuk alasannya atau hubungi Unit Layanan Konseling.', 'REJECTED'],
   nonaktif: ['Akun dinonaktifkan. Hubungi Unit Layanan Konseling.', 'INACTIVE'],
+  diblokir: ['Akun ini diblokir admin PAN-JALU. Hubungi admin bila menurut Anda ini keliru.', 'BLOCKED'],
 };
 
 // Pengguna satu Wi-Fi kampus berbagi satu alamat IP publik. Karena itu batas percobaan dihitung per akun/email
@@ -68,18 +70,26 @@ r.post('/auth/login', ipLimit(60000, 600), rateLimit({ windowMs: 60000, max: Num
   const id = str(req.body?.identifier, 120); const pw = String(req.body?.password || '');
   const user = get('SELECT * FROM users WHERE nim_nip = ? OR email = ?', id, id.toLowerCase());
   if (!user || !verifyPassword(pw, user.password_hash)) { audit({ aksi: 'login_gagal', entitas: 'users', entitas_id: user?.id, ip: req.ip }); fail(401, 'Email/NIM/NIP atau kata sandi salah.'); }
-  if (user.status !== 'aktif') { const [m, code] = STATUS_MSG[user.status]; return res.status(403).json({ error: m, code, email: user.email }); }
+  const tolak = loginBlock(user); if (tolak) return res.status(403).json(tolak);
   update('users', user.id, { last_login_at: nowIso() });
   audit({ actor: user, aksi: 'login', entitas: 'users', entitas_id: user.id, ip: req.ip });
   res.json(issue(req, res, user));
 });
+
+// Akun yang menunggu persetujuan atau ditolak tetap dapat masuk (akses terbatas pada profil sendiri);
+// akun belum terverifikasi, dinonaktifkan, atau diblokir tidak dapat masuk.
+function loginBlock(user) {
+  if (user.diblokir) { const [m, code] = STATUS_MSG.diblokir; return { error: m, code, email: user.email }; }
+  if (['aktif', 'menunggu_persetujuan', 'ditolak'].includes(user.status)) return null;
+  const [m, code] = STATUS_MSG[user.status] || STATUS_MSG.nonaktif; return { error: m, code, email: user.email };
+}
 
 r.post('/auth/refresh', (req, res) => {
   const token = readCookie(req, COOKIE);
   const s = token ? get('SELECT * FROM sessions WHERE token_hash = ? AND revoked = 0', sha256(token)) : null;
   if (!s || s.expires_at < nowIso()) fail(401, 'Sesi berakhir. Silakan masuk kembali.', 'UNAUTHENTICATED');
   const user = get('SELECT * FROM users WHERE id = ?', s.user_id);
-  if (!user || user.status !== 'aktif') fail(401, 'Akun tidak aktif.', 'UNAUTHENTICATED');
+  if (!user || loginBlock(user)) fail(401, 'Akun tidak aktif.', 'UNAUTHENTICATED');
   update('sessions', s.id, { revoked: 1 }); // rotasi refresh token
   res.json(issue(req, res, user));
 });
@@ -167,6 +177,7 @@ r.post('/auth/register', registerLimiter, async (req, res) => {
       await sendToken({ ...existing, nama }, 'verifikasi');
       return res.status(201).json({ email: v.email, mail_mode: mailMode() });
     }
+    if (existing.diblokir) fail(403, 'Email atau NIM/NIP ini diblokir admin PAN-JALU dan tidak dapat didaftarkan.', 'BLOCKED');
     fail(409, existing.email === v.email ? 'Email sudah terdaftar. Silakan masuk atau gunakan "Lupa kata sandi".' : `${role === 'mahasiswa' ? 'NIM' : 'NIP'} sudah terdaftar.`);
   }
   const pf = parseProfile(role, b);
@@ -278,7 +289,7 @@ r.post('/auth/google', googleLimiter, async (req, res) => {
   const g = await google.verifyIdToken(str(req.body?.credential, 5000)).catch((e) => fail(401, e.message || 'Token Google tidak valid.'));
   if (!g.email_verified) fail(401, 'Email akun Google belum terverifikasi oleh Google.');
   const email = String(g.email).toLowerCase();
-  let user = get('SELECT * FROM users WHERE google_sub = ?', g.sub) || get('SELECT * FROM users WHERE email = ?', email);
+  let user = get('SELECT * FROM users WHERE google_sub = ? AND dihapus_pada IS NULL', g.sub) || get('SELECT * FROM users WHERE email = ?', email);
   if (user) {
     if (!user.google_sub) { update('users', user.id, { google_sub: g.sub }); user = get('SELECT * FROM users WHERE id = ?', user.id); }
     // Akun lama yang belum memverifikasi email: email terbukti lewat Google
@@ -299,7 +310,7 @@ r.post('/auth/google', googleLimiter, async (req, res) => {
     user = get('SELECT * FROM users WHERE id = ?', id);
     audit({ actor: user, aksi: 'daftar_akun_google', entitas: 'users', entitas_id: user.id, alasan: role, ip: req.ip });
   }
-  if (user.status !== 'aktif') { const [m, code] = STATUS_MSG[user.status]; return res.status(403).json({ error: m, code, email: user.email }); }
+  const tolak = loginBlock(user); if (tolak) return res.status(403).json(tolak);
   update('users', user.id, { last_login_at: nowIso() });
   audit({ actor: user, aksi: 'login_google', entitas: 'users', entitas_id: user.id, ip: req.ip });
   res.json(issue(req, res, user));
@@ -381,14 +392,72 @@ r.put('/users/me/counselors', (req, res) => {
   res.json({ konselor_saya: ids });
 });
 
+// Memperbarui profil sendiri sesuai data terbaru. Semua peran: nama, NIM/NIP, telepon, alamat.
+// Mahasiswa: kampus, prodi, angkatan, kelas, jenis kelamin. Konselor: profesi & spesialisasi. Koordinator: jabatan & unit.
+// Kampus konselor/koordinator yang sudah aktif hanya dapat dipindahkan admin (melindungi data mahasiswa kampus);
+// selama masih menunggu persetujuan atau ditolak, kampus boleh diperbaiki sendiri lalu ditinjau ulang.
 r.patch('/users/me', (req, res) => {
-  const b = req.body || {};
-  const f = {};
+  const u = req.user; const b = req.body || {}; const f = {};
   if ('telepon' in b) f.telepon = enc(str(b.telepon, 40));
   if ('alamat' in b) f.alamat = enc(str(b.alamat, 300));
-  if ('identitas_disamarkan' in b && req.user.role === 'mahasiswa') f.identitas_disamarkan = b.identitas_disamarkan ? 1 : 0;
-  update('users', req.user.id, f);
-  res.json(publicUser(get('SELECT * FROM users WHERE id = ?', req.user.id)));
+  if ('identitas_disamarkan' in b && u.role === 'mahasiswa') f.identitas_disamarkan = b.identitas_disamarkan ? 1 : 0;
+  if ('nama' in b) { const n = str(b.nama, 120); if (n.length < 3) fail(400, 'Isi nama lengkap.'); f.nama = n; }
+  if ('nim_nip' in b && str(b.nim_nip, 30) !== u.nim_nip) {
+    const nim = str(b.nim_nip, 30);
+    if (!/^[A-Za-z0-9.\-]{4,30}$/.test(nim)) fail(400, u.role === 'mahasiswa' ? 'NIM tidak valid.' : 'NIP/NIDN/nomor pegawai tidak valid.');
+    if (get('SELECT 1 AS x FROM users WHERE nim_nip = ? AND id != ?', nim, u.id)) fail(409, `${u.role === 'mahasiswa' ? 'NIM' : 'NIP'} sudah dipakai akun lain.`);
+    f.nim_nip = nim;
+  }
+  let pindah = false;
+  tx(() => {
+    if (u.role === 'mahasiswa' && (b.university_id || b.kampus_baru || 'prodi_id' in b || b.prodi_baru || 'angkatan' in b)) {
+      const gantiKampus = !!(b.kampus_baru || (b.university_id && b.university_id !== u.university_id));
+      const prodiTetap = !gantiKampus && !b.prodi_baru && (!('prodi_id' in b) || b.prodi_id === u.prodi_id);
+      if (prodiTetap) { // hanya angkatan yang mungkin berubah; prodi lama (termasuk prodi usulan) dipertahankan
+        const ang = Number(b.angkatan ?? u.angkatan); const y = new Date().getFullYear();
+        if ('angkatan' in b && !(ang >= y - 10 && ang <= y)) fail(400, 'Angkatan tidak valid.');
+        f.angkatan = ang || null;
+      } else {
+      const pf = parseProfile('mahasiswa', { university_id: b.kampus_baru ? '' : (b.university_id || u.university_id), kampus_baru: b.kampus_baru, prodi_id: 'prodi_id' in b ? b.prodi_id : (gantiKampus || b.prodi_baru ? '' : u.prodi_id), prodi_baru: b.prodi_baru, angkatan: b.angkatan ?? u.angkatan });
+      pindah = pf.uni.id !== u.university_id;
+      Object.assign(f, { university_id: pf.uni.id, prodi_id: prodiFor(pf), angkatan: pf.angkatan });
+      }
+    }
+    if (u.role === 'mahasiswa') { if ('kelas' in b) f.kelas = str(b.kelas, 5) || null; if ('gender' in b) f.gender = ['L', 'P'].includes(b.gender) ? b.gender : null; }
+    if (u.role === 'konselor' && ('profesi' in b || 'spesialisasi' in b)) {
+      const c = get('SELECT id FROM counselors WHERE user_id = ?', u.id);
+      const cf = { ...('profesi' in b ? { gelar: str(b.profesi, 120) } : {}), ...('spesialisasi' in b ? { spesialisasi: str(b.spesialisasi, 120) } : {}) };
+      if (c) update('counselors', c.id, cf); else insert('counselors', counselorRow(u.id, b));
+    }
+    if (u.role === 'koordinator' && ('jabatan' in b || 'unit' in b)) {
+      const k = get('SELECT id FROM coordinators WHERE user_id = ?', u.id);
+      const kf = { ...('jabatan' in b ? { jabatan: str(b.jabatan, 120) } : {}), ...('unit' in b ? { unit: str(b.unit, 160) } : {}) };
+      if (k) update('coordinators', k.id, kf); else insert('coordinators', { user_id: u.id, jabatan: kf.jabatan || 'Koordinator Layanan BK', unit: kf.unit || null });
+    }
+    if (['konselor', 'koordinator'].includes(u.role) && b.university_id && b.university_id !== u.university_id) {
+      if (u.status === 'aktif') fail(403, 'Perpindahan kampus akun yang sudah aktif dilakukan oleh admin PAN-JALU. Hubungi admin.');
+      const uni = get('SELECT id FROM universities WHERE id = ?', str(b.university_id, 12));
+      if (!uni || uni.id === campus.PANJALU_UNI) fail(400, 'Pilih perguruan tinggi dari daftar.');
+      f.university_id = uni.id; pindah = true;
+    }
+    update('users', u.id, f);
+    // Mahasiswa pindah kampus: pilihan konselor kampus lama berakhir (Konselor PAN-JALU tetap), diajak memilih ulang
+    if (pindah && u.role === 'mahasiswa') { run("DELETE FROM student_counselors WHERE student_id = ? AND jenis = 'kampus'", u.id); run('UPDATE users SET pilih_konselor_pada = NULL WHERE id = ?', u.id); }
+  });
+  audit({ actor: u, aksi: 'ubah_profil_sendiri', entitas: 'users', entitas_id: u.id, alasan: Object.keys(f).join(', '), ip: req.ip });
+  // Pendaftar yang masih ditinjau dan memindahkan kampusnya: ditinjau ulang oleh peninjau kampus yang baru
+  if (pindah && u.status === 'menunggu_persetujuan') completeVerification(get('SELECT * FROM users WHERE id = ?', u.id));
+  res.json(publicUser(get('SELECT * FROM users WHERE id = ?', u.id)));
+});
+
+// Pendaftar yang ditolak dapat memperbaiki datanya lalu mengajukan ulang (tanpa membuat akun baru)
+r.post('/users/me/reapply', (req, res) => {
+  const u = req.user;
+  if (u.status !== 'ditolak') fail(400, 'Akun Anda tidak dalam status ditolak.');
+  update('users', u.id, { alasan_penolakan: null });
+  const status = completeVerification(get('SELECT * FROM users WHERE id = ?', u.id));
+  audit({ actor: u, aksi: 'ajukan_ulang_akun', entitas: 'users', entitas_id: u.id, alasan: status, ip: req.ip });
+  res.json({ status, user: publicUser(get('SELECT * FROM users WHERE id = ?', u.id)) });
 });
 
 // Melengkapi profil akun yang dibuat lewat Google (kampus, NIM/NIP, prodi, dst.)
@@ -420,8 +489,8 @@ r.post('/users/me/complete', async (req, res) => {
   let status = 'aktif';
   if (u.role === 'konselor') status = completeVerification(get('SELECT * FROM users WHERE id = ?', u.id));
   audit({ actor: u, aksi: 'lengkapi_profil', entitas: 'users', entitas_id: u.id, alasan: status, ip: req.ip });
-  if (status !== 'aktif') { run('UPDATE sessions SET revoked = 1 WHERE user_id = ?', u.id); return res.json({ status, pesan: STATUS_MSG[status][0] }); }
-  res.json({ status, user: publicUser(get('SELECT * FROM users WHERE id = ?', u.id)) });
+  // Konselor yang menunggu persetujuan tetap masuk (akses terbatas pada profil) sampai disetujui
+  res.json({ status, pesan: status !== 'aktif' ? STATUS_MSG[status][0] : null, user: publicUser(get('SELECT * FROM users WHERE id = ?', u.id)) });
 });
 
 r.post('/users/me/password', (req, res) => {

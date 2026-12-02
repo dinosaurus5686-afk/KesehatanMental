@@ -78,8 +78,12 @@ test('konselor di kampus yang sudah terdaftar: verifikasi → menunggu persetuju
   const email = 'uji.konselor@outlook.com';
   assert.equal((await post('/auth/register', { role: 'konselor', nama: 'Uji Konselor', nim_nip: 'NIP99001', email, password: 'abcd1234', spesialisasi: 'Akademik', university_id: '071072', persetujuan: true })).status, 201);
   assert.equal((await clickVerify(email)).headers.get('location'), '/?verifikasi=menunggu-konselor#/');
-  const l1 = await post('/auth/login', { identifier: email, password: 'abcd1234' });
-  assert.equal((await l1.json()).code, 'PENDING_APPROVAL');
+  // Akun yang menunggu persetujuan tetap dapat masuk, tetapi hanya dapat mengakses profilnya sendiri
+  const l1 = await (await post('/auth/login', { identifier: email, password: 'abcd1234' })).json();
+  assert.equal(l1.user.status, 'menunggu_persetujuan');
+  assert.equal((await get(l1.access_token, '/users/me')).status, 200);
+  const blok = await get(l1.access_token, '/students');
+  assert.equal(blok.status, 403); assert.equal((await blok.json()).code, 'ACCOUNT_PENDING');
   const koord = await login('KBK01');
   const list = await (await get(koord.token, '/admin/counselors')).json();
   const c = list.items.find((x) => x.email === email);

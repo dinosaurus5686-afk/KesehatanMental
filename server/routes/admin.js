@@ -30,7 +30,7 @@ r.get('/admin/counselors', reviewer, (req, res) => {
   const uni = scopeUni(req); const w = uni ? 'AND u.university_id = ?' : ''; const p = uni ? [uni] : [];
   const rows = all(`SELECT u.id, u.nim_nip, u.nama, u.email, u.status, u.email_verified_at, u.created_at, u.alasan_penolakan, u.disetujui_pada, u.last_login_at, u.telepon, u.university_id,
     c.spesialisasi, c.gelar, c.lingkup_fakultas, c.lingkup_prodi, c.layanan_terbuka, c.status_jaga, (SELECT nama FROM users x WHERE x.id = u.disetujui_oleh) AS disetujui_oleh, un.nama AS universitas
-    FROM users u LEFT JOIN counselors c ON c.user_id = u.id LEFT JOIN universities un ON un.id = u.university_id WHERE u.role = 'konselor' ${w} ORDER BY CASE u.status WHEN 'menunggu_persetujuan' THEN 0 WHEN 'menunggu_verifikasi' THEN 1 WHEN 'aktif' THEN 2 ELSE 3 END, u.created_at DESC`, ...p);
+    FROM users u LEFT JOIN counselors c ON c.user_id = u.id LEFT JOIN universities un ON un.id = u.university_id WHERE u.role = 'konselor' AND u.dihapus_pada IS NULL ${w} ORDER BY CASE u.status WHEN 'menunggu_persetujuan' THEN 0 WHEN 'menunggu_verifikasi' THEN 1 WHEN 'aktif' THEN 2 ELSE 3 END, u.created_at DESC`, ...p);
   const count = (extra, ...q) => get(`SELECT COUNT(*) AS n FROM users WHERE role = 'mahasiswa' ${extra} ${uni ? 'AND university_id = ?' : ''}`, ...q, ...p).n;
   res.json({
     items: rows.map((x) => ({ ...x, telepon: dec(x.telepon), konteks: campus.counselorContext(x), lingkup_fakultas: JSON.parse(x.lingkup_fakultas || '[]'), lingkup_prodi: JSON.parse(x.lingkup_prodi || '[]'), layanan_terbuka: !!x.layanan_terbuka, status_jaga: !!x.status_jaga })),
@@ -99,7 +99,7 @@ r.get('/admin/coordinators', admin, (_req, res) => {
   const rows = all(`SELECT u.id, u.nim_nip, u.nama, u.email, u.status, u.email_verified_at, u.created_at, u.alasan_penolakan, u.disetujui_pada, u.last_login_at, u.telepon, k.jabatan, k.unit,
     (SELECT nama FROM users x WHERE x.id = u.disetujui_oleh) AS disetujui_oleh
     , (SELECT nama FROM universities x WHERE x.id = u.university_id) AS universitas
-    FROM users u LEFT JOIN coordinators k ON k.user_id = u.id WHERE u.role = 'koordinator' ORDER BY CASE u.status WHEN 'menunggu_persetujuan' THEN 0 WHEN 'menunggu_verifikasi' THEN 1 WHEN 'aktif' THEN 2 ELSE 3 END, u.created_at DESC`);
+    FROM users u LEFT JOIN coordinators k ON k.user_id = u.id WHERE u.role = 'koordinator' AND u.dihapus_pada IS NULL ORDER BY CASE u.status WHEN 'menunggu_persetujuan' THEN 0 WHEN 'menunggu_verifikasi' THEN 1 WHEN 'aktif' THEN 2 ELSE 3 END, u.created_at DESC`);
   res.json({ items: rows.map((x) => ({ ...x, telepon: dec(x.telepon) })), mail_mode: mailMode() });
 });
 function coordinatorOr404(id) {

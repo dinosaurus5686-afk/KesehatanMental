@@ -1,5 +1,5 @@
 // Aplikasi Mahasiswa (konseli).
-import { state, api, download, esc, actions, forms, changeHandlers, inputHandlers, openModal, closeModal, toast, fmtDate, fmtDT, ago, lineChart, dimBars, indexTrend, interpretView, quadrantMap, toneCat, normDesc, scaleLabel, domainLabel, domainName, empty, confirmBox, radarChart } from './core.js';
+import { state, api, download, esc, setUser, actions, forms, changeHandlers, inputHandlers, openModal, closeModal, toast, fmtDate, fmtDT, ago, lineChart, dimBars, indexTrend, interpretView, quadrantMap, toneCat, normDesc, scaleLabel, domainLabel, domainName, empty, confirmBox, radarChart } from './core.js';
 import { I } from './icons.js';
 import { rerender } from './app.js';
 
@@ -891,10 +891,24 @@ export async function profileView() {
   const isStudent = me.role === 'mahasiswa';
   const [camp, pj] = isStudent ? await Promise.all([api('/campus'), api('/panjalu-counselors')]) : [null, null];
   return `<h1>Profil & Privasi</h1><div class="grid-2">
-  <section class="card"><h3>Data pribadi</h3><dl class="kv"><dt>Nama</dt><dd>${esc(me.nama)}</dd><dt>${isStudent ? 'NIM' : 'NIP/ID'}</dt><dd class="mono">${esc(me.nim_nip)}</dd>${me.universitas ? `<dt>Perguruan tinggi</dt><dd>${esc(me.universitas.nama)}</dd>` : ''}${me.prodi ? `<dt>Prodi</dt><dd>${esc(me.prodi.nama)} (${me.prodi.jenjang})</dd><dt>Fakultas</dt><dd>${esc(me.prodi.fakultas)}</dd><dt>Angkatan / kelas</dt><dd>${me.angkatan || '—'} / ${esc(me.kelas || '—')}</dd>` : ''}${me.koordinator ? `<dt>Jabatan</dt><dd>${esc(me.koordinator.jabatan || '—')}</dd><dt>Unit</dt><dd>${esc(me.koordinator.unit || '—')}</dd>` : ''}</dl>
-    <form data-form="profileSave" class="stack"><label>Email (terverifikasi)<input id="pf_email" type="email" value="${esc(me.email || '')}" readonly></label><label>Telepon<input id="pf_tel" name="telepon" value="${esc(me.telepon || '')}"></label><label>Alamat<input id="pf_addr" name="alamat" value="${esc(me.alamat || '')}"></label>
-      ${isStudent ? `<label class="check"><input type="checkbox" name="identitas_disamarkan" value="1" ${me.identitas_disamarkan ? 'checked' : ''}> Samarkan nama saya pada tampilan konselor & laporan (hanya inisial yang terlihat)</label>` : ''}
-      <button class="btn" type="submit">Simpan perubahan</button></form></section>
+  <section class="card"><h3>Data pribadi</h3><p class="small muted">Perbarui datamu kapan saja agar sesuai data terbaru.</p>
+    <form data-form="profileSave" data-role="${me.role}" data-nok="1" class="form-grid">
+      <label class="full">Nama lengkap${isStudent ? '' : ' & gelar'}<input name="nama" required minlength="3" value="${esc(me.nama)}"></label>
+      <label>${isStudent ? 'NIM' : 'NIP / NIDN / No. pegawai'}<input name="nim_nip" required value="${esc(me.nim_nip)}"></label>
+      <label>Email (terverifikasi)<input id="pf_email" type="email" value="${esc(me.email || '')}" readonly></label>
+      <label>Telepon<input id="pf_tel" name="telepon" value="${esc(me.telepon || '')}"></label>
+      <label>Alamat<input id="pf_addr" name="alamat" value="${esc(me.alamat || '')}"></label>
+      ${isStudent ? `<div class="full uni-field"><label>Perguruan tinggi<input id="rg_uni_q" type="search" data-input="uniSearch" placeholder="Ketik untuk mengganti kampus…" autocomplete="off"></label>
+          <input type="hidden" name="university_id" id="rg_uni"><div id="uniResults" class="uni-results" role="listbox"></div><div id="uniPicked">${me.universitas ? `<div class="uni-chosen"><b>${esc(me.universitas.nama)}</b> <small class="muted">kampus saat ini</small></div>` : ''}</div></div>
+        <div class="full" id="rg_campus"><label>Program studi<select name="prodi_id"><option value="">— pilih —</option>${me.prodi && !(camp?.prodi || []).some((p) => p.id === me.prodi.id) ? `<option value="${me.prodi.id}" selected>${esc(me.prodi.nama)}</option>` : ''}${(camp?.prodi || []).map((p) => `<option value="${p.id}" ${me.prodi?.id === p.id ? 'selected' : ''}>${esc(p.nama)} (${esc(p.jenjang)})</option>`).join('')}</select></label></div>
+        <label>Angkatan<select name="angkatan">${Array.from({ length: 11 }, (_, i) => new Date().getFullYear() - i).map((v) => `<option ${v === me.angkatan ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
+        <label>Kelas<input name="kelas" maxlength="5" value="${esc(me.kelas || '')}"></label>
+        <label>Jenis kelamin<select name="gender"><option value="">Tidak ingin menyebutkan</option><option value="L" ${me.gender === 'L' ? 'selected' : ''}>Laki-laki</option><option value="P" ${me.gender === 'P' ? 'selected' : ''}>Perempuan</option></select></label>
+        <label class="check full"><input type="checkbox" name="identitas_disamarkan" value="1" ${me.identitas_disamarkan ? 'checked' : ''}> Samarkan nama saya pada tampilan konselor & laporan (hanya inisial yang terlihat)</label>`
+      : `${me.universitas ? `<p class="full small muted">Institusi: <b>${esc(me.universitas.nama)}</b>. Perpindahan institusi akun aktif dilakukan oleh admin PAN-JALU.</p>` : ''}
+        ${me.role === 'konselor' ? `<label>Profesi / lisensi<input name="profesi" value="${esc(me.konselor?.profesi || '')}"></label><label>Spesialisasi<input name="spesialisasi" value="${esc(me.konselor?.spesialisasi || '')}"></label>` : ''}
+        ${me.role === 'koordinator' ? `<label>Jabatan<input name="jabatan" value="${esc(me.koordinator?.jabatan || '')}"></label><label>Unit kerja<input name="unit" value="${esc(me.koordinator?.unit || '')}"></label>` : ''}`}
+      <div class="full row end"><button class="btn primary" type="submit">Simpan perubahan</button></div></form></section>
   <section class="card"><h3>${state.user.sandi_diatur ? 'Ganti kata sandi' : 'Buat kata sandi'}</h3><form data-form="pwChange" class="stack">${state.user.sandi_diatur ? '<label>Kata sandi lama<input id="pw_old" name="lama" type="password" required autocomplete="current-password"></label>' : '<p class="small muted">Akun Anda masuk dengan Google. Buat kata sandi agar juga bisa masuk dengan NIM/email.</p>'}<label>Kata sandi baru (min. 8 karakter, huruf & angka)<input id="pw_new" name="baru" type="password" minlength="8" required autocomplete="new-password"></label><button class="btn" type="submit">Ganti kata sandi</button><p class="small muted">Mengganti kata sandi akan mengeluarkan akun dari semua perangkat lain.</p></form>
     ${isStudent ? `<h3>Riwayat persetujuan</h3><ul class="plain">${consents.map((c) => `<li><b>${esc(c.jenis_consent.replace('_', ' '))}</b> · ${fmtDT(c.disetujui_pada)} · <span class="mono small">${esc(c.versi_kebijakan)}</span></li>`).join('') || '<li class="muted">Belum ada.</li>'}</ul>
     <p class="small muted">Sesuai UU PDP kamu berhak meminta salinan, perbaikan, atau penghapusan datamu. Ajukan melalui Unit Layanan Konseling atau pesan ke konselor.</p>` : ''}</section></div>
@@ -945,7 +959,20 @@ actions.pjRemove = async () => {
 export const counselorPick = (c, on) => `<label class="pick ${c.cocok ? 'match' : ''}"><input type="checkbox" name="k_${c.id}" value="1" ${on ? 'checked' : ''}><span><b>${esc(c.nama)}</b>${c.gelar ? ` <small class="muted">${esc(c.gelar)}</small>` : ''}
   <small>${esc(c.spesialisasi || '')}</small><small class="muted">Konteks kerja: ${esc(c.konteks.ringkas)}</small>${c.cocok ? '<small class="ok-text">Sesuai prodimu</small>' : ''}${c.layanan_terbuka ? '' : '<small class="muted">Melayani konseling khusus mahasiswa binaan</small>'}</span></label>`;
 forms.myCounselors = async (d) => { const r = await api('/users/me/counselors', { method: 'PUT', body: { ids: Object.keys(d).filter((k) => k.startsWith('k_')).map((k) => k.slice(2)) } }); toast(`${r.konselor_saya.length} konselor pilihan disimpan.`); };
-forms.profileSave = async (d) => { await api('/users/me', { method: 'PATCH', body: { ...d, identitas_disamarkan: !!d.identitas_disamarkan } }); toast('Profil diperbarui.'); };
+forms.profileSave = async (d, f) => {
+  const body = { nama: d.nama, nim_nip: d.nim_nip, telepon: d.telepon, alamat: d.alamat };
+  if (f.dataset.role === 'mahasiswa') {
+    Object.assign(body, { identitas_disamarkan: !!d.identitas_disamarkan, angkatan: Number(d.angkatan), kelas: d.kelas, gender: d.gender });
+    if (d.university_id) body.university_id = d.university_id;
+    if (d.kb_nama) body.kampus_baru = { nama: d.kb_nama, kota: d.kb_kota };
+    if (d.prodi_id === '__baru' || (!d.prodi_id && d.pb_nama)) body.prodi_baru = { nama: d.pb_nama, fakultas: d.pb_fak, jenjang: d.pb_jenjang }; else body.prodi_id = d.prodi_id || '';
+  }
+  if ('profesi' in d) Object.assign(body, { profesi: d.profesi, spesialisasi: d.spesialisasi });
+  if ('jabatan' in d) Object.assign(body, { jabatan: d.jabatan, unit: d.unit });
+  const u = await api('/users/me', { method: 'PATCH', body });
+  setUser(u); state.campus = await api('/campus').catch(() => state.campus);
+  toast(u.perlu_pilih_konselor ? 'Profil diperbarui. Kampusmu berganti — pilih konselor pendampingmu di bawah ini.' : 'Profil diperbarui.'); rerender();
+};
 forms.pwChange = async (d, f) => { await api('/users/me/password', { method: 'POST', body: d }); f.reset(); toast('Kata sandi diganti. Silakan masuk ulang di perangkat lain.'); };
 
 

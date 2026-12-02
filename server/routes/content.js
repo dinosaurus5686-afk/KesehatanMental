@@ -139,7 +139,7 @@ r.post('/content', creator, (req, res) => {
 });
 // Notifikasi konten baru ke mahasiswa yang dapat melihatnya (sekali per konten per mahasiswa):
 // konten konselor → seluruh mahasiswa kampusnya; konten pustaka admin → mahasiswa kampus yang konselornya memakai konten itu.
-function announceToStudents(contentId, universityIds = null) {
+function announceToStudents(contentId, universityIds = null, counselorId = null) {
   const c = get("SELECT * FROM content_items WHERE id = ? AND status = 'published'", contentId); if (!c) return 0;
   const kampus = universityIds || (c.sumber === 'konselor' ? [c.university_id] : all("SELECT DISTINCT university_id FROM content_adoptions WHERE content_id = ? AND status = 'published'", c.id).map((x) => x.university_id));
   const tautan = `#/s/psikoedukasi/konten/${c.id}`;
@@ -151,7 +151,16 @@ function announceToStudents(contentId, universityIds = null) {
     for (const s of all("SELECT id FROM users WHERE role = 'mahasiswa' AND status = 'aktif' AND university_id = ?", u)) {
       if (sudah.has(s.id)) continue;
       notify(s.id, { tipe: 'konten_baru', judul: binaan.has(s.id) ? `Konten baru dari konselormu, ${pembuat}` : 'Konten psikoedukasi baru', isi: `${CONTENT_TYPES[c.tipe] || c.tipe}: ${c.judul}`, tautan });
-      n++;
+      n++; sudah.add(s.id);
+    }
+  }
+  // Mahasiswa binaan konselor yang menyetujui/membuat konten (termasuk binaan Konselor PAN-JALU dari kampus lain)
+  const pemilik = counselorId || (c.sumber === 'konselor' ? c.dibuat_oleh : null);
+  if (pemilik) {
+    const nama = get('SELECT nama FROM users WHERE id = ?', pemilik)?.nama;
+    for (const s of all("SELECT DISTINCT sc.student_id AS id FROM student_counselors sc JOIN users u ON u.id = sc.student_id WHERE sc.counselor_id = ? AND u.status = 'aktif'", pemilik)) {
+      if (sudah.has(s.id)) continue;
+      notify(s.id, { tipe: 'konten_baru', judul: `Konten baru dari konselormu, ${nama}`, isi: `${CONTENT_TYPES[c.tipe] || c.tipe}: ${c.judul}`, tautan }); n++; sudah.add(s.id);
     }
   }
   return n;
@@ -233,7 +242,7 @@ r.put('/content/:id/adopt', konselor, (req, res) => {
   const ex = get('SELECT * FROM content_adoptions WHERE content_id = ? AND counselor_id = ?', c.id, req.user.id);
   if (ex) update('content_adoptions', ex.id, f);
   else insert('content_adoptions', { content_id: c.id, counselor_id: req.user.id, university_id: req.user.university_id, status: f.status || 'nonaktif', rating: f.rating ?? null, ulasan: f.ulasan ?? null });
-  if (f.status === 'published') announceToStudents(c.id, [req.user.university_id]);
+  if (f.status === 'published') announceToStudents(c.id, [req.user.university_id], req.user.id);
   audit({ actor: req.user, aksi: f.status === 'published' ? 'pakai_konten_pustaka' : f.status === 'nonaktif' ? 'lepas_konten_pustaka' : 'ulas_konten_pustaka', entitas: 'content_items', entitas_id: c.id, ip: req.ip });
   res.json(adoptionInfo(c, req.user));
 });

@@ -9,7 +9,7 @@ const K = ['konselor']; const ALL = ['konselor', 'admin', 'koordinator']; const 
 export function staffNav(role) {
   const items = {
     konselor: [['#/c/dashboard', 'Dashboard', I.grid], ['#/c/asesmen', 'Asesmen IKDKM-M', I.clip], ['#/c/konten', 'Psikoedukasi', I.folder], ['#/c/mahasiswa', 'Profil Mahasiswa', I.user], ['#/c/konseling', 'Konseling', I.desk, ['#/c/meja', '#/c/pesan', '#/c/pengaturan']], ['#/c/laporan', 'Laporan Komunal', I.chart], ['#/c/komunitas', 'Komunitas', I.people], ['#/c/kinerja', 'Evaluasi & Kinerja', I.star]],
-    admin: [['#/a/asesmen', 'Asesmen', I.clip], ['#/a/psikometrik', 'Psikometrik', I.chart], ['#/a/konten', 'Konten Psikoedukasi', I.folder], ['#/a/konselor', 'Pendaftar Konselor', I.shield], ['#/a/koordinator', 'Pendaftar Koordinator', I.people], ['#/a/panjalu', 'Konselor PAN-JALU', I.shield], ['#/a/home', 'Web Home & Profil', I.home]],
+    admin: [['#/a/asesmen', 'Asesmen', I.clip], ['#/a/psikometrik', 'Psikometrik', I.chart], ['#/a/konten', 'Konten Psikoedukasi', I.folder], ['#/a/akun', 'Kelola Akun', I.user], ['#/a/konselor', 'Pendaftar Konselor', I.shield], ['#/a/koordinator', 'Pendaftar Koordinator', I.people], ['#/a/panjalu', 'Konselor PAN-JALU', I.shield], ['#/a/home', 'Web Home & Profil', I.home]],
     koordinator: [['#/k/dashboard', 'Dashboard', I.grid], ['#/k/konselor', 'Verifikasi Konselor', I.shield], ['#/k/jadwal', 'Jadwal Konselor', I.calendar], ['#/k/prodi', 'Fakultas & Prodi', I.book], ['#/k/darurat', 'Kasus Darurat', I.alert], ['#/k/laporan', 'Laporan Komunal', I.chart]],
   }[role];
   return items.map(([href, label, ico, alt]) => ({ href, label, ico, alt }));
@@ -877,6 +877,96 @@ forms.pjAdm = async (d, f) => {
   closeModal(); toast({ approve: 'Konselor PAN-JALU disetujui.', reject: 'Pengajuan ditolak.', revoke: `Status dicabut; ${r.konseli_dilepas ?? 0} konseli diberi tahu. Akun konselor tetap aktif.`, restore: 'Status Konselor PAN-JALU dipasang kembali.', cap: 'Kapasitas diperbarui.' }[k]); rerender();
 };
 
+// ================= Kelola Akun (admin) =================
+const AK = { q: '', role: '', status: '' };
+const AK_ST = { aktif: ['Aktif', 'ok'], nonaktif: ['Nonaktif', ''], diblokir: ['Diblokir', 'crit'], menunggu_persetujuan: ['Menunggu persetujuan', 'warn'], menunggu_verifikasi: ['Belum verifikasi email', ''], ditolak: ['Ditolak', 'crit'] };
+const AK_ROLE = { mahasiswa: 'Mahasiswa', konselor: 'Konselor', koordinator: 'Koordinator BK' };
+let AK_ITEMS = [];
+async function adminAccounts() {
+  const qs = new URLSearchParams(Object.fromEntries(Object.entries(AK).filter(([, v]) => v)));
+  const d = await api(`/admin/accounts?${qs}`); AK_ITEMS = d.items; const r = d.ringkasan;
+  const inst = (x) => `${esc(x.universitas?.nama || '—')}${x.panjalu?.status === 'aktif' ? ' <span class="chip ok">Konselor PAN-JALU</span>' : ''}`;
+  return `<h1>Kelola Akun</h1>
+  <p class="muted">Kelola seluruh akun mahasiswa, konselor, dan Koordinator Layanan BK: ubah profil dan institusi (termasuk memindahkan konselor antara kampus dan PAN-JALU), aktifkan/nonaktifkan, blokir, atur ulang kata sandi, atau hapus akun. Akun yang dihapus dapat mendaftar kembali sebagai akun baru dengan email/NIM yang sama; akun yang diblokir tidak dapat masuk maupun mendaftar ulang.</p>
+  <div class="kpis"><div class="kpi ok"><span>Aktif</span><b>${r.aktif}</b></div><div class="kpi ${r.menunggu ? 'warn' : ''}"><span>Menunggu</span><b>${r.menunggu}</b></div><div class="kpi"><span>Nonaktif</span><b>${r.nonaktif}</b></div><div class="kpi ${r.diblokir ? 'crit' : ''}"><span>Diblokir</span><b>${r.diblokir}</b></div></div>
+  <form data-form="akFilter" class="filters row wrap"><input name="q" type="search" value="${esc(AK.q)}" placeholder="Cari nama, email, NIM/NIP…">
+    <select name="role"><option value="">Semua peran</option>${Object.entries(AK_ROLE).map(([k, l]) => `<option value="${k}" ${AK.role === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
+    <select name="status"><option value="">Semua status</option>${Object.entries(AK_ST).map(([k, [l]]) => `<option value="${k}" ${AK.status === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
+    <button class="btn" type="submit">Terapkan</button></form>
+  <p class="small muted">${d.total} akun${d.total > d.items.length ? ` · menampilkan ${d.items.length} terbaru; persempit dengan pencarian` : ''}</p>
+  <div class="table-wrap"><table class="table"><thead><tr><th>Nama</th><th>Peran</th><th>NIM/NIP</th><th>Institusi</th><th>Status</th><th>Masuk terakhir</th><th></th></tr></thead><tbody>
+  ${d.items.map((x) => `<tr><td><b>${esc(x.nama)}</b><br><small class="muted">${esc(x.email)}${x.akun_google ? ' · Google' : ''}</small></td><td>${AK_ROLE[x.role]}</td><td class="mono">${esc(x.nim_nip)}</td><td>${inst(x)}</td>
+    <td><span class="chip ${AK_ST[x.status]?.[1] || ''}">${AK_ST[x.status]?.[0] || esc(x.status)}</span></td><td>${x.terakhir_masuk ? ago(x.terakhir_masuk) : '—'}</td><td><button class="btn ghost sm" data-act="akOpen" data-id="${x.id}">Kelola</button></td></tr>`).join('') || '<tr><td colspan="7" class="muted">Tidak ada akun.</td></tr>'}
+  </tbody></table></div>`;
+}
+forms.akFilter = (d) => { Object.assign(AK, { q: d.q || '', role: d.role || '', status: d.status || '' }); rerender(); };
+actions.akOpen = async (el) => {
+  const x = await api(`/admin/accounts/${el.dataset.id}`);
+  const mhs = x.role === 'mahasiswa'; const kons = x.role === 'konselor';
+  const prodiOpts = (list, cur) => `<option value="">— tidak ada / belum dipilih —</option>${list.map((p) => `<option value="${p.id}" ${cur === p.id ? 'selected' : ''}>${esc(p.nama)} (${esc(p.jenjang)})</option>`).join('')}`;
+  openModal(`<h3>Kelola akun: ${esc(x.nama)}</h3><p class="small muted">${AK_ROLE[x.role]} · <span class="chip ${AK_ST[x.status]?.[1] || ''}">${AK_ST[x.status]?.[0] || esc(x.status)}</span>${x.akun_google ? ' · masuk dengan Google' : ''}</p>
+    <form data-form="akSave" data-id="${x.id}" data-role="${x.role}" class="form-grid">
+      <label class="full">Nama lengkap<input name="nama" required minlength="3" value="${esc(x.nama)}"></label>
+      <label>Email<input name="email" type="email" required value="${esc(x.email)}"></label>
+      <label>${mhs ? 'NIM' : 'NIP / ID'}<input name="nim_nip" required value="${esc(x.nim_nip)}"></label>
+      <label>Telepon<input name="telepon" value="${esc(x.telepon || '')}"></label>
+      <div class="full"><label>Institusi<input type="search" data-input="akUni" placeholder="Ketik nama kampus untuk memindahkan…" autocomplete="off"></label>
+        <input type="hidden" name="university_id" value="${esc(x.universitas?.id || '')}"><div id="akUniRes" class="uni-results"></div>
+        <div id="akUniNow" class="uni-chosen"><b>${esc(x.universitas?.nama || 'Tanpa institusi')}</b></div>
+        ${kons ? '<button type="button" class="btn ghost sm" data-act="akUniPick" data-id="PANJALU" data-nama="PAN-JALU (Konselor independen, tanpa kampus)">Jadikan Konselor PAN-JALU independen (tanpa kampus)</button>' : ''}</div>
+      ${mhs ? `<label class="full">Program studi<select name="prodi_id" id="akProdi">${prodiOpts(x.prodi && !x.prodi_kampus.some((p) => p.id === x.prodi.id) ? [{ ...x.prodi, jenjang: x.prodi.jenjang || '' }, ...x.prodi_kampus] : x.prodi_kampus, x.prodi?.id)}</select></label>
+        <label>Angkatan<input name="angkatan" type="number" value="${x.angkatan || ''}"></label><label>Kelas<input name="kelas" maxlength="5" value="${esc(x.kelas || '')}"></label>
+        <label>Jenis kelamin<select name="gender"><option value="">—</option><option value="L" ${x.gender === 'L' ? 'selected' : ''}>Laki-laki</option><option value="P" ${x.gender === 'P' ? 'selected' : ''}>Perempuan</option></select></label>` : ''}
+      ${kons ? `<label>Profesi / lisensi<input name="profesi" value="${esc(x.profesi || '')}"></label><label>Spesialisasi<input name="spesialisasi" value="${esc(x.spesialisasi || '')}"></label>
+        <fieldset class="full"><legend>Konselor PAN-JALU (lintas kampus)</legend><p class="small muted">Konselor dapat berstatus konselor kampus saja, Konselor PAN-JALU saja (independen, tanpa kampus), atau keduanya.</p>
+          <label class="check"><input type="radio" name="panjalu" value="aktif" ${x.panjalu?.status === 'aktif' ? 'checked' : ''}> Aktif sebagai Konselor PAN-JALU (dapat dipilih mahasiswa dari kampus mana pun)</label>
+          <label class="check"><input type="radio" name="panjalu" value="tidak" ${x.panjalu?.status !== 'aktif' ? 'checked' : ''}> Bukan Konselor PAN-JALU</label>
+          <label>Kapasitas konseli PAN-JALU<input name="kapasitas" type="number" min="1" max="500" value="${x.panjalu?.kapasitas || 50}"></label></fieldset>` : ''}
+      ${x.role === 'koordinator' ? `<label>Jabatan<input name="jabatan" value="${esc(x.jabatan || '')}"></label><label>Unit kerja<input name="unit" value="${esc(x.unit || '')}"></label>` : ''}
+      <div class="full row end"><button class="btn primary" type="submit">Simpan perubahan profil</button></div></form>
+    <hr><h4>Status akun</h4><div class="row wrap">
+      ${x.status !== 'aktif' && !x.diblokir ? `<button class="btn primary sm" data-act="akStatus" data-id="${x.id}" data-a="aktifkan">Aktifkan</button>` : ''}
+      ${x.status === 'aktif' && !x.diblokir ? `<button class="btn ghost sm" data-act="akStatus" data-id="${x.id}" data-a="nonaktifkan">Nonaktifkan</button>` : ''}
+      ${x.diblokir ? `<button class="btn ghost sm" data-act="akStatus" data-id="${x.id}" data-a="buka_blokir">Buka blokir</button>` : `<button class="btn crit sm" data-act="akStatus" data-id="${x.id}" data-a="blokir">Blokir</button>`}</div>
+    <hr><h4>Kata sandi</h4><form data-form="akPw" data-id="${x.id}" class="row wrap"><input name="password" type="text" minlength="8" placeholder="Kata sandi baru (huruf & angka)" autocomplete="off"><button class="btn sm" type="submit">Tetapkan</button><button class="btn ghost sm" type="button" data-act="akPwMail" data-id="${x.id}">Kirim tautan atur ulang ke email</button></form>
+    <hr><h4>Hapus akun</h4><p class="small muted">Identitas akun dianonimkan dan akses dicabut. Email & NIM/NIP dapat dipakai mendaftar kembali sebagai akun baru. Rekam layanan tetap tersimpan tanpa identitas.</p>
+    <button class="btn crit sm" data-act="akDelete" data-id="${x.id}" data-nama="${esc(x.nama)}">Hapus akun</button>`, { wide: true });
+};
+let akTimer = null;
+inputHandlers.akUni = (el) => {
+  clearTimeout(akTimer); const q = el.value.trim(); const box = document.getElementById('akUniRes');
+  if (q.length < 3) { box.innerHTML = ''; return; }
+  akTimer = setTimeout(async () => {
+    const list = await api(`/public/universities?q=${encodeURIComponent(q)}`);
+    box.innerHTML = list.map((u) => `<button type="button" class="uni-opt" data-act="akUniPick" data-id="${u.id}" data-nama="${esc(u.nama)}"><b>${esc(u.nama)}</b><small>${esc(u.kota || '')}${u.terdaftar ? ' · <span class="ok-text">✓ sudah terdaftar</span>' : ''}</small></button>`).join('') || '<p class="small muted">Tidak ditemukan.</p>';
+  }, 250);
+};
+actions.akUniPick = async (el) => {
+  const f = el.closest('form') || document.querySelector('form[data-form=akSave]');
+  f.querySelector('input[name=university_id]').value = el.dataset.id;
+  document.getElementById('akUniNow').innerHTML = `<b>${esc(el.dataset.nama)}</b> <small class="muted">(baru — klik Simpan)</small>`;
+  document.getElementById('akUniRes').innerHTML = '';
+  if (el.dataset.id === 'PANJALU') { const r = f.querySelector('input[name=panjalu][value=aktif]'); if (r) r.checked = true; }
+  const sel = document.getElementById('akProdi');
+  if (sel) { const u = await api(`/public/universities/${el.dataset.id}`); sel.innerHTML = `<option value="">— tidak ada / belum dipilih —</option>${u.prodi.map((p) => `<option value="${p.id}">${esc(p.nama)} (${esc(p.jenjang)})</option>`).join('')}`; }
+};
+forms.akSave = async (d, f) => {
+  const body = { ...d }; if (body.kapasitas) body.kapasitas = Number(body.kapasitas);
+  if (f.dataset.role !== 'konselor') { delete body.panjalu; delete body.kapasitas; }
+  await api(`/admin/accounts/${f.dataset.id}`, { method: 'PATCH', body }); closeModal(); toast('Profil akun diperbarui.'); rerender();
+};
+actions.akStatus = async (el) => {
+  const L = { aktifkan: 'Aktifkan akun ini?', nonaktifkan: 'Nonaktifkan akun ini? Pengguna tidak dapat masuk sampai diaktifkan kembali.', blokir: 'Blokir akun ini? Pengguna tidak dapat masuk dan email/NIM-nya tidak dapat dipakai mendaftar ulang.', buka_blokir: 'Buka blokir akun ini?' };
+  if (!(await confirmBox(L[el.dataset.a], { ok: 'Ya, lanjutkan', tone: el.dataset.a === 'blokir' ? 'crit' : 'primary' }))) return;
+  await api(`/admin/accounts/${el.dataset.id}/status`, { method: 'POST', body: { aksi: el.dataset.a } }); closeModal(); toast('Status akun diperbarui.'); rerender();
+};
+forms.akPw = async (d, f) => { await api(`/admin/accounts/${f.dataset.id}/password`, { method: 'POST', body: { password: d.password } }); f.reset(); toast('Kata sandi baru ditetapkan. Sampaikan kepada pemilik akun secara pribadi.'); };
+actions.akPwMail = async (el) => { const r = await api(`/admin/accounts/${el.dataset.id}/password`, { method: 'POST', body: { mode: 'email' } }); toast(`Tautan atur ulang dikirim ke ${r.terkirim_ke}.`); };
+actions.akDelete = async (el) => {
+  if (!(await confirmBox(`Hapus akun ${el.dataset.nama}? Tindakan ini tidak dapat dibatalkan. Pengguna dapat mendaftar kembali sebagai akun baru.`, { ok: 'Hapus akun' }))) return;
+  await api(`/admin/accounts/${el.dataset.id}`, { method: 'DELETE' }); closeModal(); toast('Akun dihapus.'); rerender();
+};
+
 let coordTab = 'akun'; let claimFilter = 'menunggu';
 const CLAIM_ST = { menunggu: ['Menunggu persetujuan', 'warn'], disetujui: ['Disetujui · merangkap', 'ok'], ditolak: ['Ditolak', 'crit'], dibatalkan: ['Dibatalkan konselor', ''], dilepas: ['Dilepas konselor', ''], dicabut: ['Dicabut admin', ''] };
 async function coordRegistrants() {
@@ -1190,6 +1280,7 @@ export const staffViews = {
   'a/psikometrik': { title: 'Psikometrik', roles: A, render: adminPsikometrik },
   'a/konten': { title: 'Konten Psikoedukasi', roles: A, render: adminContent },
   'a/home': { title: 'Web Home & Profil', roles: A, render: homeEditor },
+  'a/akun': { title: 'Kelola Akun', roles: A, render: adminAccounts },
   'a/konselor': { title: 'Pendaftar Konselor', roles: A, render: registrants },
   'a/koordinator': { title: 'Pendaftar Koordinator', roles: A, render: coordRegistrants },
   'a/panjalu': { title: 'Konselor PAN-JALU', roles: A, render: adminPanjalu },

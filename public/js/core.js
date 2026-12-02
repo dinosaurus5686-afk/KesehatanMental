@@ -31,6 +31,7 @@ export async function api(path, { method = 'GET', body, headers = {}, raw = fals
   if (raw) { if (!res.ok) throw new ApiError((await res.json().catch(() => ({}))).error || 'Gagal mengunduh.', res.status); return res; }
   const data = await res.json().catch(() => ({}));
   if (data.code === 'PROFILE_INCOMPLETE' && location.hash !== '#/lengkapi-profil') location.hash = '#/lengkapi-profil';
+  if (data.code === 'ACCOUNT_PENDING' && location.hash !== '#/status-akun') location.hash = '#/status-akun';
   if (!res.ok) throw new ApiError(data.error || 'Terjadi kesalahan.', res.status, data.code);
   return data;
 }
